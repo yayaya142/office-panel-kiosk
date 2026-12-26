@@ -83,7 +83,37 @@ fun main(){
         r.started("http://example.local/");check(r.canFinish("http://example.local/"));check(r.fail()==2000L)
         check(!r.current(first) && !r.canFinish("http://example.local/"));check(r.fail()==null)
         for(delay in listOf(4000L,8000L,16000L,32000L,60000L,60000L)){r.begin();check(r.fail()==delay)}
-        r.begin();r.started("http://example.local/login");check(!r.canFinish("http://example.local/"));r.ready();r.begin();check(r.fail()==2000L)
+        r.begin();r.started("http://example.local/login");check(!r.canFinish("http://example.local/"));r.ready("http://example.local/login",Origin.parse("http://example.local/")!!);r.begin();check(r.fail()==2000L)
+    }
+    checkCase("HA authorization route only on configured top-level origin"){
+        val o=Origin.parse("http://example.local:8123/dashboard?kiosk")!!
+        val login="http://example.local:8123/auth/authorize"
+        for(u in listOf(login,login+"/",login+"?client_id=example&state=dummy",login+"#example"))check(HaLoginRoute.matches(u,o))
+        for(u in listOf("https://example.local:8123/auth/authorize","http://other.local:8123/auth/authorize",
+            "http://example.local:8124/auth/authorize","http://example.local:8123/auth/login_flow",
+            login+"-fake",login+"/other","http://example.local:8123/dashboard?next=/auth/authorize",
+            "http://example.local:8123/dashboard#/auth/authorize"))check(!HaLoginRoute.matches(u,o))
+    }
+    checkCase("dashboard login_required, history, navigation and retry lifecycle"){
+        val o=Origin.parse("http://example.local:8123/")!!
+        val login="http://example.local:8123/auth/authorize?client_id=example"
+        val home="http://example.local:8123/dashboard?kiosk"
+        val r=DashboardRecovery()
+        r.begin();r.started(login);r.historyUpdated(login,o);check(r.phase==DashboardPhase.LOADING)
+        check(r.canFinish(login));r.ready(login,o);check(r.phase.wire=="login_required")
+        r.historyUpdated("http://other.local:8123/dashboard",o);check(r.phase==DashboardPhase.LOGIN_REQUIRED)
+        r.started(home);check(r.phase==DashboardPhase.LOADING && !r.canFinish(login));r.ready(home,o)
+        check(r.phase==DashboardPhase.READY);r.historyUpdated(login,o);check(r.phase==DashboardPhase.LOGIN_REQUIRED)
+        r.historyUpdated(home,o);check(r.phase==DashboardPhase.READY)
+        r.fail();r.historyUpdated(login,o);check(r.phase==DashboardPhase.RETRY)
+    }
+    checkCase("boot grace and public timer values"){
+        val off=ScreenPolicy(false);off.observed(true,1000)
+        check(off.graceSeconds(1000)==15L && off.graceSeconds(1001)==15L)
+        check(off.graceSeconds(15999)==1L && off.graceSeconds(16000)==0L)
+        off.sleepAttempted(16000);check(off.graceSeconds(16000)==10L)
+        off.observed(false,17000);check(off.graceSeconds(17000)==0L)
+        val on=ScreenPolicy(true);on.observed(false,1000);check(on.graceSeconds(1000)==0L && !on.shouldSleep(100000,true))
     }
     checkCase("validated settings draft and origin corner cases"){
         val valid=SettingsDraft("http://example.local:8123/dashboard?kiosk",2324,"04:30",70,true)

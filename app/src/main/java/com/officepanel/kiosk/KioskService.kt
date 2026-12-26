@@ -111,7 +111,7 @@ class KioskService:Service(),ApiActions {
                         if(!sleep())SafeLog.add("Automatic screen-off failed; backing off")
                     }
                     if(actualOff && config.dailyEnabled && !gate.commandActive && !gate.testActive &&
-                        a!=null && !a.settingsOpen && a.dashboardLoaded && DailyRefresh.due(LocalDateTime.now(),config.refresh,config.lastRefresh)){
+                        a!=null && !a.settingsOpen && a.dashboardReady && DailyRefresh.due(LocalDateTime.now(),config.refresh,config.lastRefresh)){
                         // Mark the day only after a reload was accepted. Failure uses the normal retry path.
                         if(a.reloadDashboard(true)){
                             config.lastRefresh=LocalDateTime.now().toLocalDate().toString()
@@ -330,7 +330,8 @@ class KioskService:Service(),ApiActions {
     }
     override fun brightness(level:Int):ApiReply=ui{
         conflict(true)?.let{return@ui errorReply(409,it)}
-        config.brightness=level;MainActivity.current?.applyBrightness()
+        if(!config.persistBrightness(level))return@ui errorReply(503,"persistence_failed")
+        MainActivity.current?.applyBrightness()
         ApiReply(200,JSONObject().put("brightness",level).toString())
     }
     companion object{@Volatile var instance:KioskService?=null;private set}

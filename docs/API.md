@@ -24,7 +24,7 @@ Brightness exactly one integer 0-100; no decimal, string, boolean, duplicate or 
   "charging": true,
   "device_owner": true,
   "lock_task_active": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "uptime_seconds": 3600,
   "brightness": 70,
   "api_listening": true,
@@ -41,13 +41,34 @@ Brightness exactly one integer 0-100; no decimal, string, boolean, duplicate or 
 }
 ~~~
 - screen_on actual AND interactive/display on; desired_on persisted user/HA request. Both Boolean.
-- dashboard_loaded Boolean: allowed finished main document including login, not proof of authenticated websocket.
+- dashboard_loaded Boolean (legacy compatibility): allowed finished main document including the HA authorization page, not proof of authenticated websocket. Use dashboard_state == "ready" instead of this boolean when distinguishing a loaded dashboard from login.
 - battery_percent integer 0–100 or null when unavailable. charging Boolean indicates external power.
 - lock_task_active true only for actual LOCKED, never screen pinning.
 - version string; uptime_seconds monotonic seconds since receiver started.
 - brightness desired 0–100; api_listening and battery_exempt booleans. No URLs or secrets.
-- Additional fields in 0.2.0 only (original keys preserved): display_state string (on/off/doze/other); dashboard_state string (idle/loading/ready/retrying/unavailable); maintenance_remaining_seconds and manual_grace_seconds nonnegative integers (the latter is the time to next automatic-off attempt, including retry backoff); screen_test_active, cpu_lock_held, wifi_lock_held, network_available and device_admin booleans. Network available describes Android default network, not HA reachability. Held locks do not prove OEM idle survival.
+- Additional fields introduced in 0.2.0 (original keys preserved): display_state string (on/off/doze/other); dashboard_state string (idle/loading/ready/login_required/retrying/unavailable; login_required added in 0.2.1); maintenance_remaining_seconds and manual_grace_seconds nonnegative integers (see below); screen_test_active, cpu_lock_held, wifi_lock_held, network_available and device_admin booleans. Network available describes Android default network, not HA reachability. Held locks do not prove OEM idle survival.
 - Screen-specific 409/503 includes same state snapshot plus error when available; immediate busy can return error only. Use screen_on and display_state for actual state; API 200 for off requires physical STATE_OFF. No mutation when a request is rejected as maintenance/busy/test.
+
+## Dashboard state (0.2.1)
+- idle: Activity initialized but no load started.
+- loading: main document navigation in progress.
+- ready: an allowed main document finished and is not the recognized HA authorization route. This is not proof of HA WebSocket/authentication health or that cards rendered.
+- login_required: the allowed top-level HA authorization document finished on the exact same-origin path /auth/authorize (optional trailing slash; query/fragment ignored). Also updated for same-document history changes after a settled navigation. Standard HA uses this route to sign in; transient OAuth redirects may briefly report it. The app does not inspect credentials, localStorage, tokens, DOM or iframe login pages; custom SSO/error pages or changed HA routes are not guaranteed to be detected. Normal login redirects back to the dashboard and status updates to loading then ready.
+- retrying: main document or renderer failure; a retry is scheduled or deferred until screen wakes.
+- unavailable: no Activity, e.g. receiver-only after non-owner boot.
+
+For backward compatibility dashboard_loaded can be true while login_required. API clients should distinguish by dashboard_state. Notify the user (if sustained) rather than repeatedly sending reload. The scheduled daily refresh skips login_required. Manual reload remains available. Real HA login flow still needs Android runtime testing.
+
+## Manual grace / physical power policy
+manual_grace_seconds is the ceiling of remaining monotonic time until the **next automatic-off attempt**, not necessarily time since manual touch. Only used when desired_on=false and an actual on/wake or failed off needs correction. No deadline or expired deadline yields 0; it cannot prove actual off.
+- Startup/service restart observes an already-on screen with desired off: 15 s from observation. A screen-on transition associated with ACTION_POWER_CONNECTED within 5 s before or after wake: 15 s from wake, unless the app has received touch since wake. Other observed wake (including physical power button): 120 s. Cause is heuristic; Android does not supply the exact wake cause to this app.
+- Touch DOWN/MOVE/UP delivered to MainActivity with actual on and desired off resets to 120 s from the last touch. Touch outside the app and hardware button events are not observed directly. Duplicate screen broadcasts do not extend it. Touch takes precedence over charger association.
+- Explicit authorized screen/off cancels grace and tries lockNow immediately; it does not wait 15/120 s. Rejected commands do not change desired or grace. Screen/on sets desired on, clears the deadline; automatic off stops. Actual screen off clears deadline. If an off attempt fails or actual off is not observed, retries after 10, 20, 40 then up to 60 s (time included in this field).
+- Watchdog checks every ~1 s on / ~2 s off when scheduled; no real-time guarantee. Automatic off waits while a command, screen test, or PIN maintenance is active. Timer can be 0 while maintenance suspends action. Maintenance is independent: max 300 s from last settings interaction; see maintenance_remaining_seconds. Active Device Admin, running service and working OS are required for physical off.
+
+## Persistence and boot
+Accepted desired_on is synchronously persisted before the OS action; defaults to true on fresh install. The brightness setting (default 70) is also synchronously persisted before acknowledging /brightness as of 0.2.1, with 503 persistence_failed if commit fails. Both survive ordinary reboot/update in the same app data, not uninstall/clear/reset. Brightness applies to the kiosk window when present, not to Android globally; if Activity is absent it is applied on next creation. 0 is mapped to a minimum of 1% physical window brightness.
+BootReceiver attempts to start control after BOOT_COMPLETED (normal credential-encrypted storage; user may need to unlock first). Only active/managed Device Owner also automatically starts dashboard/HOME. No forced screen on at boot solely because desired_on=true. If OS/launcher comes up on, desired=true keeps kiosk window on; if actual off, it waits for an explicit ON or physical wake. If desired=false and initial observed screen on, automatic off is attempted after 15 s (unless touched/maintenance), not during bootloader. Actual and desired can differ. Non-owner boot may start service without dashboard; background start restrictions can prevent a remote ON bringing it forward. Client should wait until API reachable, inspect both state fields, then reconcile with a fresh command only if automation calls for it. Do not assume an HTTP timeout is success. No physical reboot or battery/Doze reliability proof yet.
 
 ## Errors
 | Code | Error field | Meaning |

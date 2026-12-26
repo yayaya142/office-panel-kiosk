@@ -31,7 +31,13 @@ class Config(context:Context) {
     var refresh:String get()=p.getString("refresh","04:30")!!; set(v){p.edit().putString("refresh",v).apply()}
     val dailyEnabled get()=p.getBoolean("daily_enabled",true)
     var lastRefresh:String get()=p.getString("last_refresh","")!!; set(v){p.edit().putString("last_refresh",v).apply()}
-    var brightness:Int get()=p.getInt("brightness",70); set(v){p.edit().putInt("brightness",v).apply()}
+    val brightness:Int get()=p.getInt("brightness",70)
+    fun persistBrightness(v:Int):Boolean = synchronized(lock){
+        require(v in 0..100)
+        val before=brightness
+        if(before==v)true else if(p.edit().putInt("brightness",v).commit())true
+        else{p.edit().putInt("brightness",before).apply();false}
+    }
     val configured get()=SettingsValidation.urlOk(url) && hasPin
     val hasPin get()=p.contains("pin_hash") && p.contains("pin_salt")
     private fun newToken():String{

@@ -52,6 +52,7 @@ class MainActivity:Activity(){
     val maintenanceActive get()=settings!=null && config.hasPin && maintenance.active(SystemClock.elapsedRealtime())
     val maintenanceRemaining get()=if(maintenanceActive)maintenance.remaining(SystemClock.elapsedRealtime()) else 0L
     val dashboardState get()=recovery.phase.wire
+    val dashboardReady get()=recovery.phase==DashboardPhase.READY && dashboardLoaded
     private val idleCheck=object:Runnable{
         override fun run(){expireSettings();if(settings!=null && config.hasPin)handler.postDelayed(this,1000)}
     }
@@ -235,7 +236,8 @@ class MainActivity:Activity(){
             }
             override fun onPageFinished(view:WebView,url:String?){
                 if(view!==web || leaving || url==null || !allowed(url) || !recovery.canFinish(url) || view.url!=url)return
-                recovery.ready();dashboardLoaded=true
+                val allowedOrigin=origin ?: return
+                recovery.ready(url,allowedOrigin);dashboardLoaded=true
                 clearLoadCallbacks()
                 rendererHealthyAt=SystemClock.elapsedRealtime()
                 overlay.visibility=View.GONE
@@ -243,6 +245,10 @@ class MainActivity:Activity(){
                 CookieFlush.request()
                 refreshingWhileOff=false
                 if(!actualOn || !isInForeground)view.onPause()
+            }
+            override fun doUpdateVisitedHistory(view:WebView,url:String?,isReload:Boolean){
+                if(view!==web || leaving || url==null || url!=view.url || isReload)return
+                origin?.let{recovery.historyUpdated(url,it)}
             }
             override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){
                 if(view===web && request.isForMainFrame && recovery.phase==DashboardPhase.LOADING)failLoad("Main page unavailable")

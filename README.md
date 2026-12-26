@@ -1,4 +1,4 @@
-# Office Panel Kiosk — 0.2.0
+# Office Panel Kiosk — 0.2.1
 
 Private dedicated Android kiosk for a single Home Assistant dashboard. English UI. No HA modifications, presence logic, cloud, paid service, ads, analytics, camera, or accounts. Package: com.officepanel.kiosk.
 
@@ -16,7 +16,7 @@ export KIOSK_KEY_PASSWORD_FILE=/private/path/OfficePanelKiosk-signing-password.t
 ./scripts/test-core.sh
 ./scripts/build-apk.sh
 ~~~
-Result: build/standalone/OfficePanelKiosk-0.2.0.apk. If SDK extracted manually, set ANDROID_BUILD_TOOLS to actual folder. Script uses aapt2, kotlinc, d8, zipalign and apksigner; runtime only Kotlin stdlib and Android.
+Result: build/standalone/OfficePanelKiosk-0.2.1.apk. If SDK extracted manually, set ANDROID_BUILD_TOOLS to actual folder. Script uses aapt2, kotlinc, d8, zipalign and apksigner; runtime only Kotlin stdlib and Android.
 
 Keep encrypted PKCS12 key (alias officepanel) and passphrase independently backed up, outside Git. Put password in password manager. Both are needed for future signing. Anyone possessing both can sign updates, so never publicly share.
 
@@ -24,7 +24,7 @@ Keep encrypted PKCS12 key (alias officepanel) and passphrase independently backe
 First test disposable Android 11 / API 30 emulator, 1280x800. Only after explicit approval of a physical device:
 ~~~bash
 adb devices
-adb -s <approved-serial> install OfficePanelKiosk-0.2.0.apk
+adb -s <approved-serial> install OfficePanelKiosk-0.2.1.apk
 ~~~
 1. Enter exact HA dashboard URL (not hardcoded), create/confirm PIN, save; log in yourself in WebView.
 2. Tap upper-right corner 5 times quickly, enter PIN to open settings. Normal dashboard taps pass through.
@@ -34,7 +34,7 @@ adb -s <approved-serial> install OfficePanelKiosk-0.2.0.apk
 6. Copy per-device Bearer token to HA secret storage. Provide HA agent docs/API.md. Use reserved tablet LAN IP, don't expose port.
 
 ## Updates
-Keep package ID and signing certificate. Increment versionCode/versionName in version.properties and update CHANGELOG; Gradle and standalone build read the same version, and API reports installed package version. Use adb install -r (not uninstall) to preserve data. v0.2.0 uses the original 0.1.0 certificate, same application ID, incremented versionCode=2, and unchanged SharedPreferences and WebView data paths. Update behavior on Android still requires runtime testing. Device Owner HOME and package replacement receiver restore control where OS permits. No auto-updater. Force-stopping explicitly disables background restart until launch.
+Keep package ID and signing certificate. Increment versionCode/versionName in version.properties and update CHANGELOG; Gradle and standalone build read the same version, and API reports installed package version. Use adb install -r (not uninstall) to preserve data. v0.2.1 uses the original 0.1.0 certificate, same application ID, incremented versionCode=3, and unchanged SharedPreferences and WebView data paths. Update behavior on Android still requires runtime testing. Device Owner HOME and package replacement receiver restore control where OS permits. No auto-updater. Force-stopping explicitly disables background restart until launch.
 
 ## Documentation
 - [Architecture](docs/ARCHITECTURE.md)

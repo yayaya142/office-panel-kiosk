@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-12-26 — API clarification and login detection
+- Add login_required dashboard_state for same-origin top-level HA authorization route; preserve legacy dashboard_loaded semantics, skip automatic daily refresh on login.
+- Confirm brightness disk commit before returning HTTP success; preserve state across normal reboot/update where OS allows.
+- Document manual_grace_seconds (including startup/charger/retry), boot behavior and Device Admin-only capabilities and constraints.
+- Add route/lifecycle/grace regressions and acceptance client first-request ON probe and power checks. Physical SM-T290 tests remain not run.
+
 ## 0.2.0 — 2026-12-26 — stability / QOL candidate
 - Same package, signing certificate and preference keys; versionCode 2, centralized release version.
 - Serialize screen actions with bounded conflict instead of worker backlog; confirm physical OFF; cancel wake pulse promptly; fix duplicate power broadcasts and back off failed auto-off.

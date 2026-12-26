@@ -3,7 +3,7 @@
 # Requires running API 30 emulator with root-capable Google APIs image and no accounts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.2.0.apk}"
+: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.2.1.apk}"
 SERIAL="${SERIAL:-emulator-5554}"
 [[ "$SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Refusing non-emulator"; exit 1; }
 ad(){ adb -s "$SERIAL" "$@"; }
