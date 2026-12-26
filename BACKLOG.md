@@ -5,6 +5,14 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 
 ## P0 — Usability and reliable device control
 
+### Next release — requested 2026-12-26 (not implemented)
+
+- [ ] **OPK-013: HA automatic brightness control.** Local adaptive brightness already exists, but MQTT discovery currently exposes manual brightness only. Add a dedicated HA switch with observed and requested state, acknowledgments/errors, reconnect behavior, and system-settings permission handling. Manual brightness must not silently override adaptive mode. Verify both tablets.
+- [ ] **OPK-014: SM-T290 wake remains unreliable after 0.7.3.** Collect fresh 0.7.3 logs immediately after a failed ON; distinguish legacy pulse, wake Activity, actual display state, secure lock and Samsung power/background restrictions. Verify 10 consecutive HA OFF/ON cycles on the old tablet and regressions on the newer one. Do not label previous fallback as physically successful.
+- [ ] **OPK-015: Enter kiosk from HA.** Add a non-retained MQTT Discovery button (paired with Exit kiosk) that explicitly resumes a locally paused, configured device via the still-running receiver, reconciles saved desired screen/mode, and reports result. Reject retained/replayed button events; respect secure Android lock and permission limits, preserve local escape and avoid silent Device Owner changes.
+- [ ] **OPK-016: Automatically restore kiosk after reboot.** Boot receiver starts the service but direct Activity launch is currently gated on managed Device Owner. Test the non-owner background launch path on Android 11 and 13 using existing granted permissions; restore previously active kiosk without manual launcher countdown, respecting explicit persistent pause, HA desired OFF, boot/unlock and OS restrictions. Verify actual device restart, MQTT reconnection and restoration of Panel/Photos. Do not provision Device Owner, alter launcher, or reset accounts without explicit authorization.
+
+
 - [ ] **OPK-001: Temporary Exit Kiosk (without destructive release).**
   - **Implemented in 0.5.2; awaiting physical acceptance.** Five-second recovery offer on manual launcher entry; choose Open settings / skip kiosk and enter PIN, or wait to enter. Top-right hold (~2.2s) and more forgiving 5-tap gesture. Exit Kiosk and Resume kiosk in protected settings, not a permanent dashboard overlay.
   - Return to Android Home for normal use, temporarily suspend automatic foreground/mode restoration and kiosk screen-control actions; maintain MQTT telemetry while enabled; keep persisted desired state, configuration, HA session, MQTT identity and existing permissions.
@@ -71,4 +79,5 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 - Prioritize P0/P1 over visual polish. Patch releases for small changes.
 - Preserve original package name and signing identity, HA session, MQTT identity and settings across updates.
 - Do not change HA automations, device ownership, Android launcher, permissions or installed apps without approval.
+- After verified GitHub release and correct tag/asset digest, delete only the temporary release-assets branch (with an expected-head lease); verify main and release are unchanged. Do not merge staging APK/workflow branches into main. GitHub recent-push banners may still be visible after deletion.
 - Never call a host/static test a physical tablet pass. Record device, version and result for each acceptance check.
