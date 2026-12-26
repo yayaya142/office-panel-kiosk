@@ -1,11 +1,12 @@
-paho.jar: OK
 PASS Mosquitto refuses wrong credentials
+PASS isolated MQTT login probe: valid/invalid credentials, live receiver unaffected
 PASS retained replay barrier and mode/screen independence on broker (fixture)
 PASS second tablet topic isolation (two real clients)
 PASS real broker: discovery, retained screen and brightness, retained reload ignored
 PASS command failure publishes actual and error; nonretained reload works
+PASS remote exit and paused telemetry across reconnect (mock device, real broker); retained exit not replayed
 PASS HA birth republishes discovery and states
 PASS real Last Will after abrupt process death
 PASS graceful offline and reconnect retained updates
 PASS broker restart + changed loopback IP, retained state and command recovery
-9 live Mosquitto groups passed (host-only, no Android/HA)
+11 live Mosquitto groups passed (host-only, no Android/HA)

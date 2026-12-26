@@ -50,3 +50,20 @@ class HaNsd(context:Context) {
         }finally{runCatching{if(lock.isHeld)lock.release()}}
     }
 }
+
+
+/** Shared resolver for the real receiver and an explicit connection test. Test never saves discovery state. */
+internal fun resolveMqttUri(context:Context,settings:MqttSettings,remember:((String)->Boolean)?=null):String{
+    if(!settings.valid())throw MqttFailure("invalid_configuration")
+    val host=if(settings.host.isBlank()){
+        val found=HaNsd(context).discover(settings.serviceName)
+        if(remember!=null && !remember(found.name))throw MqttFailure("configuration_changed")
+        found.address.hostAddress ?: throw MqttFailure("ha_resolution_failed")
+    }else{
+        val manual=settings.host.removePrefix("[").removeSuffix("]")
+        val addresses=try{InetAddress.getAllByName(manual)}catch(_:java.net.UnknownHostException){throw MqttFailure("broker_resolution_failed")}
+        if(addresses.isEmpty() || addresses.any{!MqttEndpoint.isPrivate(it)})throw MqttFailure("broker_not_private")
+        if(settings.tls)manual else addresses.first().hostAddress ?: throw MqttFailure("broker_resolution_failed")
+    }
+    return runCatching{MqttEndpoint.uri(settings,host)}.getOrElse{throw MqttFailure("broker_address_unsupported")}
+}

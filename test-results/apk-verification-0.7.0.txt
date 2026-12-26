@@ -1,0 +1,24 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: CN=Office Panel Kiosk, O=Personal
+Signer #1 certificate SHA-256 digest: 616388adc8aae3b9d8665be0aaa95f23ca0ead7a1dcf2159c7d3bf7fc1f11230
+Signer #1 certificate SHA-1 digest: 2a7284e38333e36f944462e0ccb60f8d0b5e7f29
+Signer #1 certificate MD5 digest: 408febc48e5c8122e88773e029c60a81
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 3072
+Signer #1 public key SHA-256 digest: 147bc593d6389f7e8c644f33277350394f7a6334fde130e6f5495f275575ab62
+Signer #1 public key SHA-1 digest: a8c1fe607072b61db3a98461c3201325fde75f97
+Signer #1 public key MD5 digest: c2096ca808106ec99e9e6a1920174f2a
+package: name='com.officepanel.kiosk' versionCode='16' versionName='0.7.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'28'
+targetSdkVersion:'36'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'
+PASS original signer, alignment
+2480c850b62defcce7002e4db628e6d6609e9afd98a805ce0a9caec7e447d2c5  build/standalone/OfficePanelKiosk-0.7.0.apk

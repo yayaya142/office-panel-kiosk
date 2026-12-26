@@ -1,11 +1,11 @@
-# Testing — 0.4.0 — 2026-12-26
-Validation candidate. No physical tablet, HA instance, user's broker, install, reset, accounts or permissions touched. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
+# Testing — 0.7.1 — 2026-12-26
+Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
 |---|---|---|
 | Kotlin compile, APK assemble/sign/verify, same signer as 0.3.0 | Linux, Android SDK 36 | PASS (build/static; not install) |
-| Core automated tests (34 groups incl. 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
-| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (9 groups) |
+| Core automated tests (42 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
+| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (11 groups, including mock pause and exit with real broker) |
 | API30 emulator 1280x800 | Prior environment unable to boot (no /dev/kvm) | NOT TESTED; no emulated Android behavior verified |
 | Actual HA integration, TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, foreground launch/UsageEvents, brightness, physical screen | Android/HA | NOT TESTED |
 | All real tablet checks below | SM-T290 | NOT TESTED (no timings) |
@@ -13,6 +13,74 @@ Validation candidate. No physical tablet, HA instance, user's broker, install, r
 Core tests are not Android screen transitions; MQTT test exercises real transport and broker with synthetic credentials/adapter, not real Wi-Fi or HA. Changed endpoint = 127.0.0.1 -> 127.0.0.2, not DHCP/mDNS. Boot, charger broadcast, Doze and Samsung process survival remain unproven. No claims of 8h or 24h reliability.
 
 Reproduce: `./scripts/test-core.sh` and `./scripts/test-mqtt.sh` (local Mosquitto and synthetic credentials). Build as README. Legacy HTTP acceptance helper was for older HTTP control and should not be used; optional HTTP is now read-only. First run disposable API30 with fake HA, test Android permissions and update from 0.3.0 then signed rollback; do not provision owner. Manual test on real tablet follows only with user approval.
+
+## 0.7.1 wake restore
+- Host policy: waits for interactive display, unlock, no maintenance or busy command; retries bounded and cancel on pause. Physical pending: first setup permission checklist and actual wake-to-mode restore, unlock, HA exit then screen wake, and Samsung background delivery.
+
+## 0.7.0 remote exit / receiver continuity / wake / brightness
+- Host core: receiver lifetime predicate, nonretained exit, no retry, exit ordering; real local broker regression and discovery.
+- Physical pending: Android 13+ wake in both modes, no keyguard bypass, local/HA exit while active or settings open, paused telemetry across reconnect/boot, disabled MQTT, permission cards and automatic brightness; no device behavior claimed.
+
+## 0.6.3 diagnostic attachments
+- Physical pending: share a full .txt attachment to a receiving app, verify filename/content and read-only URI grant, save/copy, retention across restart/update, and redaction. Test after Resume kiosk for receiver milestones and HA availability.
+
+## 0.6.2 settings save / MQTT diagnostics
+- Host real Mosquitto: isolated probe accepts valid login, rejects invalid credentials, neither publishes availability nor disrupts existing live control client. Existing broker regression groups rerun.
+- Physical Android pending: Save on Connections/Display/other tab retains scroll and shows saved time; first setup stays in settings; do not launch requested mode before explicit return. Test while paused, invalid host/port/credentials, auto discovery, successful login, live status and reconnect. Verify copy/share/document-picker exports and persistence after app restarts; inspect redaction before sharing.
+- Test login is not proof of topic ACL or actual HA integration.
+
+## 0.6.1 Photos-only setup
+- Host: blank URL with selected photo app accepted; neither destination or malformed URL rejected; unavailable mode rejected by policy; choose available mode if previous mode unavailable and retain previous when both configured.
+- Android pending: password eye buttons (default masked, reveal/hide, preserve typed content, PIN unlock), fresh setup with Photos only, no WebView/login, save and launch, reopen settings via launcher recovery, reboot, MQTT screen/brightness and invalid Panel/reload commands, add/remove URL while preserving credentials. Verify photo app actually launches and permissions are sufficient.
+
+## 0.6.0 tablet UI, optional PIN and dashboard care
+| Scenario | Result |
+|---|---|
+| Dashboard care eligibility matrix, pixel offset cycle, explicit disconnect sampling and cooldown | PASS host policy (see core-tests.txt) |
+| MQTT transport including heartbeat implementation and reconnect paths | Host Mosquitto regression tests; real tablet not tested |
+| Fresh PIN-less setup, existing PIN authenticated then removed, re-enable PIN, reopen/boot/upgrade and startup pause | NOT TESTED — Android |
+| Landscape navigation, draft retained across tabs, Save and validation jumps, keyboard, controls and touch target layout | NOT TESTED — Android; no device screenshots |
+| Pixel shift while idle Panel; inactive Photos, settings, screen off, paused; no page reload | NOT TESTED — Android |
+| HA actual frontend connection-state detection, idle recovery, preserve login | NOT TESTED — Android/HA |
+
+## 0.5.4 wireless smoke test
+- On 0.5.3, open first setup or PIN-protected settings, choose Check for updates, and install 0.5.4 from the published stable GitHub Release.
+- Reopen and verify "App updates — 0.5.4" and "Installed version: 0.5.4 (build 11)". Check again for the current-version message.
+- Android runtime, release availability, permission/installation flow and persistence are not verified by the maintainer.
+
+## 0.5.3 first-setup update acceptance
+| Scenario | Result |
+|---|---|
+| Local updater authorization gate: first setup without PIN; existing PIN requires authenticated maintenance; blocked during background/closed settings/pending save (32 combinations) | PASS — JVM pure policy |
+| Fresh installation, no HA URL/PIN/MQTT: App updates shown above all configuration fields, check/download/verify current release | NOT TESTED — SM-T290 |
+| Unknown-app installation permission, return, install a newer signed APK; reopen directly into still-unconfigured first setup | NOT TESTED — SM-T290 |
+| Configured installation: updater only through PIN-unlocked settings; no settings or HA session lost | NOT TESTED — SM-T290 |
+
+## 0.5.2 temporary exit / startup recovery
+| Scenario | Result |
+|---|---|
+| Manual launcher classification, 5-second deadline, PIN phase stops timer, cancellation, persisted-pause control predicate | PASS — JVM pure policy, not Android UI |
+| Fresh configured launcher open: offer visible for 5 seconds; wait; start kiosk and service | NOT TESTED — SM-T290 |
+| Tap offer before expiry, enter PIN after 5 seconds, incorrect PIN rejected, valid PIN pauses control; cancel returns to kiosk | NOT TESTED — SM-T290 |
+| Five taps or hold top-right 2.2s: open PIN; Exit Kiosk returns to Android Home and normal bars, service stops, permissions and login unchanged | NOT TESTED — SM-T290 |
+| HA wake/mode switch, screen off/on, boot, notification open: no recovery prompt unless manual launcher | NOT TESTED — SM-T290 |
+| Across local pause: no MQTT screen/mode changes including retained commands; reboot while paused; explicit resume reconnects and uses latest retained state | NOT TESTED — SM-T290/HA |
+| Reload, reopen, URL path change (same origin), in-place upgrade, and reboot preserve valid HA login | NOT TESTED — SM-T290/HA |
+| Temporary exit with Android Screen Pinning or explicitly Device Owner-managed HOME | NOT TESTED — do not provision owner for current trial |
+
+Physical user report: 0.5.0 initial HA login worked; previously suggested exit did not work. Actual failure mode (gesture, pinning, or release) was not identified. No device was reset or accessed by the maintainer.
+
+## 0.5.0 updater acceptance
+| Check | Result |
+|---|---|
+| Pure update policy tests (exact release asset, stable tag, digest syntax, size limits, redirect restrictions, identity and build-code checks) | PASS — host JVM; not Android archive parsing |
+| APK verification, matching original signer | See test-results/apk-verification-0.5.0.txt — static only |
+| Check latest public release, no release and offline/rate-limit behavior | NOT TESTED — SM-T290 |
+| Download tampered/wrong APK, signer/package/version rejection on Android | NOT TESTED — SM-T290 |
+| Allow unknown apps, deny, cancel installer, then successful install over 0.5.0 preserving MQTT ID, preferences, WebView login and normal launcher | NOT TESTED — SM-T290 |
+| MQTT/HA recovery and existing mode after Android package replacement | NOT TESTED — SM-T290 |
+
+Test a later signed update (higher versionCode and a fresh stable tag) on an approved test device before relying on this workflow. No silent updates.
 
 ## SM-T290 physical acceptance plan (Device Admin only, resolution 1280x800)
 Record device/firmware, APK SHA, date, permission settings, mode/target and actual, command timestamp, actual fresh state and visual screen result. Observe passive MQTT (no polling to wake tablet, no USB during idle). For wake target <=3 seconds from publish to confirmed display; log network delay and visual observation separately. Availability alone does not prove screen changed.

@@ -121,15 +121,42 @@ object DailyRefresh {
         runCatching { now.toLocalTime()>=LocalTime.parse(time) && (last.isBlank() || java.time.LocalDate.parse(last).isBefore(now.toLocalDate())) }.getOrDefault(false)
 }
 
+/** Bounded, explicit disconnect recovery; unknown HA state never triggers reload. */
+class DashboardCare {
+    private var misses=0
+    private var lastReload=-300_000L
+    fun reset(){misses=0}
+    fun observe(now:Long, disconnected:Boolean?):Boolean{
+        if(disconnected!=true){reset();return false}
+        misses=(misses+1).coerceAtMost(2)
+        if(misses<2 || now-lastReload<300_000L)return false
+        lastReload=now;reset();return true
+    }
+    companion object {
+        fun allowed(panel:Boolean,foreground:Boolean,screenOn:Boolean,ready:Boolean,settingsOpen:Boolean,controlActive:Boolean,idleMs:Long)=
+            panel && foreground && screenOn && ready && !settingsOpen && controlActive && idleMs>=30_000
+        fun shift(step:Int):Pair<Int,Int> = listOf(0 to 0, 3 to 0, 0 to 3, -3 to 0, 0 to -3, 3 to 3, -3 to -3)[Math.floorMod(step,7)]
+    }
+}
+
 /** Shared validation for first setup, changes and host tests. */
-data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="")
+data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="",val pinEnabled:Boolean=true,val pixelShift:Boolean=false,val dashboardWatchdog:Boolean=true,val autoBrightness:Boolean=false)
 object SettingsValidation {
     fun urlOk(url:String)=url.length in 1..2048 && Origin.parse(url)!=null
+    // An explicit non-empty URL must still validate; blank is allowed only with a photo app.
+    fun displayOk(url:String,photoPackage:String)=urlOk(url) || (url.isEmpty() && photoPackage.isNotBlank())
+    fun modeError(mode:DisplayMode,url:String,photoPackage:String):String?=when(mode){
+        DisplayMode.PANEL->if(urlOk(url))null else "dashboard_not_configured"
+        DisplayMode.PHOTOS->if(photoPackage.isNotBlank())null else "photo_app_missing"
+    }
+    fun preferredMode(previous:DisplayMode,url:String,photoPackage:String):DisplayMode =
+        if(modeError(previous,url,photoPackage)==null)previous
+        else if(urlOk(url))DisplayMode.PANEL else DisplayMode.PHOTOS
     fun portOk(port:Int?)=port!=null && port in 1024..65535
     fun refreshOk(time:String)=time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))
     fun pinOk(pin:String)=pin.matches(Regex("[0-9]{4,12}"))
     fun brightnessOk(level:Int?)=level!=null && level in 0..100
-    fun valid(d:SettingsDraft)=urlOk(d.url)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid() && d.deviceName.length in 1..64 && !d.deviceName.any{it.isISOControl()} && (d.recoveryId.isEmpty() || DeviceIdentity.valid(d.recoveryId))
+    fun valid(d:SettingsDraft)=displayOk(d.url,d.photoPackage)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid() && d.deviceName.length in 1..64 && !d.deviceName.any{it.isISOControl()} && (d.recoveryId.isEmpty() || DeviceIdentity.valid(d.recoveryId))
 }
 
 data class ApiRequest(val method:String, val path:String, val headers: Map<String,String>, val body:String)

@@ -1,4 +1,4 @@
-# Local HTTP diagnostic API — v1 (0.4.0)
+# Local HTTP diagnostic API — v1 (0.7.1)
 **MQTT is the only remote control plane. See [MQTT.md](MQTT.md).** HTTP is explicitly opt-in, disabled by default even when upgrading an old installation without the new flag. No reserved tablet IP is needed for HA. When enabled the API accepts only directly attached private LAN or loopback; no port forwarding, reverse proxy or public internet exposure. HTTP remains plaintext.
 
 Base `http://<tablet-lan-ip>:2324/api/v1` (configurable port). Every request requires `Authorization: Bearer <device-token>` (43-char random base64url token, view/rotate within PIN settings; no token in URL or logs). HTTP 1.1 Host required; one request per connection, strict parser, no chunked framing. Only GET /status with empty body returns 200. Former POST screen/on, screen/off, reload, brightness routes return 405 diagnostics_read_only for authorized callers. Use MQTT for all control.
@@ -48,7 +48,7 @@ curl --fail-with-body -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" http://192.16
 - lock_task_active true only for actual LOCKED, never screen pinning.
 - version string; uptime_seconds monotonic seconds since receiver started.
 - brightness desired 0–100; api_listening and battery_exempt booleans. No URLs or secrets.
-- Additional fields introduced in 0.2.0 (original keys preserved): display_state string (on/off/doze/other); dashboard_state string (idle/loading/ready/login_required/retrying/unavailable; login_required added in 0.2.1); maintenance_remaining_seconds and manual_grace_seconds nonnegative integers (see below); screen_test_active, cpu_lock_held, wifi_lock_held, network_available and device_admin booleans. Network available describes Android default network, not HA reachability. Held locks do not prove OEM idle survival.
+- Additional fields introduced in 0.2.0 (original keys preserved): display_state string (on/off/doze/other); dashboard_state string (idle/loading/ready/login_required/retrying/not_configured/unavailable; login_required added in 0.2.1); maintenance_remaining_seconds and manual_grace_seconds nonnegative integers (see below); screen_test_active, cpu_lock_held, wifi_lock_held, network_available and device_admin booleans. Network available describes Android default network, not HA reachability. Held locks do not prove OEM idle survival.
 - New fields: http_enabled Boolean and mqtt_state string (disabled, discovering, connecting, online, reconnecting, or safe failure reason). No broker names, IPs, credentials or topics containing secrets. Screen commands are now reported by MQTT state/error; actual off requires physical STATE_OFF. No mutation on diagnostic HTTP requests.
 
 ## Dashboard state (0.2.1)
@@ -87,3 +87,5 @@ When disabled, no listening socket; no HTTP response. See MQTT.md for remote com
 
 ## 0.4.0 fields
 brightness is the saved target; brightness_actual is a string with manual setting readback or None. actual_mode, desired_mode, mode_reason, mode_error and power_error have the same semantics as MQTT.md. No third-party mode claim while screen off/locked. Legacy manual grace counter is informational in Photos/unknown; automatic OFF is disabled in those modes. Daily reload scheduling is removed; use HA. MQTT screen actual combines screen_on and display_state, including unknown.
+
+0.7.1 adds kiosk_paused and auto_brightness boolean status. MQTT stays online while paused; manual brightness unknown in adaptive mode.

@@ -12,6 +12,68 @@ import java.util.concurrent.TimeUnit
 private var count=0
 private fun checkCase(name:String, block:()->Unit){block();count++;println("PASS $name")}
 fun main(){
+    checkCase("dashboard care: only idle foreground Panel, not settings, sleep or Photos"){
+        for(panel in listOf(false,true)) for(fg in listOf(false,true)) for(on in listOf(false,true))
+          for(ready in listOf(false,true)) for(settings in listOf(false,true)) for(active in listOf(false,true))
+            for(idle in listOf(29_999L,30_000L)){
+              check(DashboardCare.allowed(panel,fg,on,ready,settings,active,idle)==(panel && fg && on && ready && !settings && active && idle>=30_000))
+            }
+        check((0..6).map{DashboardCare.shift(it)}.toSet().size==7)
+        check(DashboardCare.shift(7)==(0 to 0))
+    }
+    checkCase("dashboard care: reconnect only after two explicit disconnects; cooldown and unknown reset"){
+        val c=DashboardCare()
+        check(!c.observe(60_000,true));check(!c.observe(120_000,null))
+        check(!c.observe(180_000,true));check(c.observe(240_000,true))
+        check(!c.observe(300_000,true));check(!c.observe(360_000,true));check(!c.observe(539_999,true))
+        check(c.observe(540_000,true));c.reset();check(!c.observe(900_000,true))
+        check(!c.observe(960_000,false));check(!c.observe(1_020_000,true))
+    }
+
+    checkCase("manual launcher startup only; HA/boot/home alias/notification bypass offer"){
+        val main="android.intent.action.MAIN"
+        check(manualKioskEntry(main,true,false))
+        check(!manualKioskEntry(main,false,true))
+        check(!manualKioskEntry(main,true,true))
+        check(!manualKioskEntry(main,false,false))
+        check(!manualKioskEntry(null,false,false))
+        check(!manualKioskEntry("com.officepanel.kiosk.OPEN_SETTINGS",false,false))
+    }
+    checkCase("wake restore waits for unlock and maintenance, retries bounded, cancels on pause"){
+        val r=WakeRestore()
+        r.request()
+        check(!r.ready(0,true,false,true,false,false))
+        check(!r.ready(0,true,true,false,false,false))
+        check(!r.ready(0,true,true,true,true,false))
+        check(!r.ready(0,false,true,true,false,false))
+        check(!r.ready(0,true,true,true,false,true))
+        check(r.ready(0,true,true,true,false,false))
+        r.tried(0);check(!r.ready(3999,true,true,true,false,false))
+        r.tried(4000);r.tried(8000);check(!r.pending)
+        r.request();check(r.pending);r.cancel();check(!r.pending)
+    }
+    checkCase("startup recovery five seconds with no interaction"){
+        val e=StartupRecovery()
+        check(!e.arm(true,false));check(!e.arm(false,true))
+        check(e.arm(true,true));check(e.blocksControl);check(!e.arm(true,true))
+        check(e.begin(1000));check(e.remaining(1000)==5L)
+        check(!e.expired(5999));check(e.remaining(5999)==1L)
+        check(e.expired(6000));check(!e.choose(6000));e.clear();check(!e.blocksControl)
+    }
+    checkCase("click before expiry suspends countdown through PIN; cancellation clears guard"){
+        val e=StartupRecovery()
+        check(e.arm(true,true));check(e.begin(0));check(e.choose(4999))
+        check(e.stage==StartupRecovery.Stage.PIN);check(e.blocksControl)
+        check(!e.expired(99_999));check(!e.choose(4999))
+        e.clear();check(e.stage==StartupRecovery.Stage.IDLE)
+        check(e.arm(true,true));check(e.begin(100_000));e.clear();check(!e.expired(Long.MAX_VALUE))
+    }
+    checkCase("persisted local pause gates control without changing enabled flag"){
+        check(kioskControlEnabled(true,false))
+        check(!kioskControlEnabled(true,true))
+        check(!kioskControlEnabled(false,false))
+        check(!kioskControlEnabled(false,true))
+    }
     val token=Secrets.random()
     val calls=AtomicInteger()
     val a=object:ApiActions{
@@ -115,6 +177,18 @@ fun main(){
         off.observed(false,17000);check(off.graceSeconds(17000)==0L)
         val on=ScreenPolicy(true);on.observed(false,1000);check(on.graceSeconds(1000)==0L && !on.shouldSleep(100000,true))
     }
+    checkCase("photo-only settings and mode fallback without a dashboard"){
+        val draft=SettingsDraft("",2324,"04:30",70,false,photoPackage="example.photos")
+        check(SettingsValidation.valid(draft))
+        check(!SettingsValidation.valid(draft.copy(photoPackage="")))
+        check(!SettingsValidation.valid(draft.copy(url="broken")))
+        check(SettingsValidation.modeError(DisplayMode.PANEL,"",draft.photoPackage)=="dashboard_not_configured")
+        check(SettingsValidation.modeError(DisplayMode.PHOTOS,"",draft.photoPackage)==null)
+        check(SettingsValidation.preferredMode(DisplayMode.PANEL,"",draft.photoPackage)==DisplayMode.PHOTOS)
+        check(SettingsValidation.preferredMode(DisplayMode.PHOTOS,"http://ha.local:8123","")==DisplayMode.PANEL)
+        check(SettingsValidation.preferredMode(DisplayMode.PANEL,"http://ha.local:8123",draft.photoPackage)==DisplayMode.PANEL)
+        check(SettingsValidation.preferredMode(DisplayMode.PHOTOS,"http://ha.local:8123",draft.photoPackage)==DisplayMode.PHOTOS)
+    }
     checkCase("validated settings draft and origin corner cases"){
         val valid=SettingsDraft("http://example.local:8123/dashboard?kiosk",2324,"04:30",70,true)
         check(SettingsValidation.valid(valid));check(!SettingsValidation.valid(valid.copy(port=1)));check(!SettingsValidation.valid(valid.copy(refresh="24:00")))
@@ -217,7 +291,15 @@ fun main(){
     }
     checkCase("MQTT discoveries one stable device, retained desired vs actual, nonretained reload"){
         val t=MqttTopics("a".repeat(32),"0.3.0")
-        val d=t.discoveries();check(d.size==12 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
+        check(receiverEnabled(true,true,true) && !receiverEnabled(true,true,false) && !receiverEnabled(false,false,true))
+        check(t.command(t.exitSet,"PRESS",false)?.action==MqttAction.EXIT)
+        check(t.command(t.exitSet,"PRESS",true)==null)
+        val exitInbox=MqttInbox(t)
+        exitInbox.receive(t.exitSet,"PRESS".toByteArray(),true);check(exitInbox.take().isEmpty())
+        exitInbox.receive(t.exitSet,"PRESS".toByteArray(),false)
+        val exit=exitInbox.take().single();exitInbox.retry(exit);check(exitInbox.take().isEmpty())
+        check(reconcileTargets(listOf(exit),true,false,DisplayMode.PANEL,70).first()==exit)
+        val d=t.discoveries();check(d.size==14 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
         val sw=d.first{it.topic.contains("/switch/")};check(sw.payload.contains(""""optimistic":false""") && sw.payload.contains(""""retain":true""") && sw.payload.contains(t.screenSet))
         val reload=d.first{it.topic.contains("/button/")};check(reload.payload.contains(""""retain":false""") && reload.payload.contains(""""qos":0"""))
         val state=t.state(mapOf("screen_on" to "true","desired_on" to "false","display_state" to "on","brightness" to "42"),"lock_failed").associate{it.topic to it.payload}

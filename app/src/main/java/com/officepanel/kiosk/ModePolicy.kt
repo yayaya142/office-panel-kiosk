@@ -45,7 +45,50 @@ fun reconcileTargets(commands:List<MqttCommand>,allowSavedScreen:Boolean,savedOn
         MqttAction.MODE->1
         MqttAction.BRIGHTNESS->2
         MqttAction.RELOAD->4
+        MqttAction.EXIT->-1
     }}
 }
 fun allowAutomaticOff(desiredMode:DisplayMode,actualMode:String,syncBlocked:Boolean)=
     desiredMode==DisplayMode.PANEL && actualMode=="Panel" && !syncBlocked
+
+/** Distinguish a human launcher entry from HA/service/boot/HOME alias/notification launches. */
+internal fun manualKioskEntry(action:String?, launcherCategory:Boolean, homeCategory:Boolean):Boolean =
+    action=="android.intent.action.MAIN" && launcherCategory && !homeCategory
+
+/** Pure startup recovery state; all Activity calls happen on the main thread. */
+internal class StartupRecovery(private val timeoutMs:Long=5000){
+    enum class Stage { IDLE, PENDING, OFFER, PIN }
+    var stage=Stage.IDLE;private set
+    private var deadline=0L
+    val blocksControl get()=stage!=Stage.IDLE
+    fun arm(manual:Boolean,configured:Boolean):Boolean{
+        if(!manual || !configured || blocksControl)return false
+        stage=Stage.PENDING;return true
+    }
+    fun begin(now:Long):Boolean{
+        if(stage!=Stage.PENDING)return false
+        stage=Stage.OFFER;deadline=now+timeoutMs;return true
+    }
+    fun choose(now:Long):Boolean{
+        if(stage!=Stage.OFFER || now>=deadline)return false
+        stage=Stage.PIN;return true
+    }
+    fun expired(now:Long)=stage==Stage.OFFER && now>=deadline
+    fun remaining(now:Long)=if(stage==Stage.OFFER)((deadline-now).coerceAtLeast(0)+999)/1000 else 0
+    fun clear(){stage=Stage.IDLE;deadline=0}
+}
+internal fun kioskControlEnabled(enabled:Boolean,paused:Boolean)=enabled && !paused
+
+internal fun receiverEnabled(enabled:Boolean,paused:Boolean,mqttEnabled:Boolean)=enabled && (!paused || mqttEnabled)
+
+/** Restore is bounded to a wake/unlock or explicit request; never fight a local/remote pause. */
+internal class WakeRestore(private val maxAttempts:Int=3){
+    var pending=false;private set
+    var attempts=0;private set
+    private var nextAt=0L
+    fun request(){pending=true;attempts=0;nextAt=0}
+    fun cancel(){pending=false;attempts=0;nextAt=0}
+    fun ready(now:Long,active:Boolean,interactive:Boolean,unlocked:Boolean,maintenance:Boolean,busy:Boolean)=
+        pending && active && interactive && unlocked && !maintenance && !busy && attempts<maxAttempts && now>=nextAt
+    fun tried(now:Long){attempts++;nextAt=now+4000;if(attempts>=maxAttempts)pending=false}
+}

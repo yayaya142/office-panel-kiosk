@@ -1,0 +1,2 @@
+PASS updater UI access: 32 combinations (first setup, setup completion, lease, foreground, save in progress)
+PASS update policy: stable tag, exact asset, size/digest, HTTPS redirect restrictions, SHA-256, package, versionCode, versionName and signer

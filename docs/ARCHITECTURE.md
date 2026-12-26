@@ -1,12 +1,15 @@
-# Architecture — 0.4.0
+# Architecture — 0.7.1
 
-- MainActivity: singleTask landscape immersive WebView, same package/data/cookie paths, protected PIN settings and notification entry. WebView origin restriction, no TLS bypass, page recovery, login_required detection. MainActivity is not the default launcher in unmanaged mode.
+- MainActivity: singleTask landscape immersive WebView, same package/data/cookie paths, local settings (PIN optional) and notification entry. WebView origin restriction, no TLS bypass, page recovery, login_required detection. MainActivity is not the default launcher in unmanaged mode.
 - KioskService: foreground lifecycle, CPU partial and Wi-Fi locks, display polling/broadcasts, connectivity callbacks, status, actual confirmation, screen/mode coordination. Legacy owner support exists but mode launch rejects managed configuration; not part of this trial. No schedule/presence logic.
 - Config: SharedPreferences persist desired screen, mode, brightness, name, selected photo package, stable ID. Existing MQTT ID retained; Android-scoped identity for fresh installs. Credentials encrypted using AndroidKeyStore. No Android backup.
 - MqttSupervisor / MqttLink: single worker, bounded coalescing queue, Paho MQTT 3.1.1; secure credentials kept out of logs; reconnect/backoff and endpoint rediscovery, subscribe and nonce echo before applying replay; HA birth/discovery/LWT.
 - ModePolicy/PowerSync: pure reconcile and auto-off gate; generation-based guard after charger event, timeout retained until next charger/restart.
 - ModeObserver/PhotoApps: launcher intent scoped to locally selected app; verify own activity focus and Android UsageEvents for third-party mode, never claim slide content. DeviceBrightness manual global setting permission/readback; window fallback only Panel.
 - HTTP ApiRouter/LocalServer: optional authenticated read-only diagnostics on LAN; no remote HTTP commands.
+
+- SettingsScreen: native two-pane layout, Save reconstructs committed settings under the same maintenance session, preserving page and scroll. Diagnostics: shared private 1,000-event safe ring, independent MQTT login-only probe, explicit full text export via Android file picker/clipboard or private read-only attachment URI.
+- Photos-only setup requires no WebView or dashboard URL; unavailable Panel and reload requests fail safely.
 
 ## Independent targets and actual state
 Two persisted independent desired state variables (Panel/Photos and ON/OFF). Brightness separately persisted. Commands verify physical screen within 3s, mode within 4s when interactive; report unknown rather than invent result. Mode while screen off/locked persists and marks pending; launch is deferred until wake/unlock. It never intentionally wakes the screen. Screen ON in Android 11 uses ACQUIRE_CAUSES_WAKEUP + short screen wake lock, without forcing Panel. OFF lockNow requires Admin. Android secure keyguard prevents unattended visual switch; no bypass. On newer versions wake path only supports Panel activity cooperation, returns failure for Photos if cannot wake without changing mode. Photo mode actual unknown when screen off, locked, usage access not granted or other activity observed. Panel manual grace only with verified Panel, desired OFF and unblocked power guard. Photo app own timeout/keep-awake settings are outside app control. No daily reload automation, HA handles policy.
@@ -15,3 +18,7 @@ On charger connected require a fresh retained screen command after reconnect (no
 
 ## Privacy and limits
 LAN broker only, TLS with trusted cert optional; no passwords in logs/UI readback, only masked entry. Usage events read locally, no usage history published. No device management provisioning for this trial. SingleTask plus unchanged package/signing key permits updates without deliberate data loss; verify on Android. MQTT discovery/status exact contract in MQTT.md. HTTP only status.
+
+- Foreground receiver lifetime independent of local pause when MQTT enabled; exit command persists pause and attempts UI exit, local resume re-syncs retained targets. API 33+ blank internal wake activity; permission cards and Android adaptive/manual brightness.
+
+- WakeRestore: bounded per wake/unlock or explicit request; cancel on pause or confirmed target. Permission checklist available before setup and live thereafter.

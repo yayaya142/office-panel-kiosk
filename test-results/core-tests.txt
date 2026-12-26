@@ -1,3 +1,10 @@
+PASS dashboard care: only idle foreground Panel, not settings, sleep or Photos
+PASS dashboard care: reconnect only after two explicit disconnects; cooldown and unknown reset
+PASS manual launcher startup only; HA/boot/home alias/notification bypass offer
+PASS wake restore waits for unlock and maintenance, retries bounded, cancels on pause
+PASS startup recovery five seconds with no interaction
+PASS click before expiry suspends countdown through PIN; cancellation clears guard
+PASS persisted local pause gates control without changing enabled flag
 PASS generated token strength and PIN hash
 PASS no/malformed/wrong token rejected without action
 PASS all routes and methods
@@ -18,6 +25,7 @@ PASS dashboard stale finish rejected after error; retry bounded
 PASS HA authorization route only on configured top-level origin
 PASS dashboard login_required, history, navigation and retry lifecycle
 PASS boot grace and public timer values
+PASS photo-only settings and mode fallback without a dashboard
 PASS validated settings draft and origin corner cases
 PASS strict host, controls and UTF-8; JSON whitespace
 PASS token rotation immediately rejects old token
@@ -32,4 +40,4 @@ PASS stable Android-scoped identity and two isolated topic roots
 PASS charger sync blocks stale OFF, expires in 60s, rejects stale generation
 PASS mode and screen targets independent; reconciliation never replays stale OFF
 PASS MQTT mode grammar and unknown state separate from desired
-34 test groups passed
+42 test groups passed

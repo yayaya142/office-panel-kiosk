@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.7.1 — 2026-12-26
+- Clear live permission checklist, green granted/red missing badges, count and direct navigation on Overview, including first setup.
+- Active kiosk arms bounded display-mode restoration on screen wake and user-present/unlock; retry confirmation, status and safe logs; respects explicit local/HA pause and maintenance.
+- Build 17; original signer; device wake and UI require physical validation.
+
+## 0.7.0 — 2026-12-26
+- Keep enabled MQTT receiver online while locally paused; stop normal kiosk actuation, add HA Exit kiosk button and Kiosk paused sensor. Local resume re-syncs; exit is non-retained and not retried.
+- Android adaptive brightness setting; manual commands blocked in adaptive mode. Live permission cards with direct Android grant actions.
+- Android 13+ blank wake Activity attempts physical screen-on in Panel and Photos; no secure-lock bypass. Physical validation pending.
+- Build 16, original signer.
+
+## 0.6.3 — 2026-12-26
+- Share diagnostic log file attaches a timestamped UTF-8 text file rather than inline text; private read-only URI grant and bounded attachment cache.
+- Retain up to 1,000 events with millisecond timestamps, MQTT probe timings, actual receiver connection stages and safe configuration/permission snapshot. No credentials, addresses, device IDs or MQTT payloads.
+- Build 15; original signer; Android attachment delivery requires physical validation.
+
+## 0.6.2 — 2026-12-26
+- Saving settings now keeps the selected page and scroll position, reopens the committed draft in maintenance without mode restore, and displays saved time. Explicit Resume kiosk or Return to requested mode leaves settings.
+- Connections: status refreshes automatically, distinguishes paused/disabled/not saved/receiver absent, and reports bounded diagnostic codes. Test MQTT connection uses entered or stored credentials via isolated CONNECT/DISCONNECT without publishing/subscribing; Reconnect saved MQTT uses running service only (no silent resume).
+- Diagnostics: local 300-event persistent ring with timestamps, safe MQTT errors, save/launch events, copy/share and Android document-picker text export (no credentials, token, URLs or device ID).
+- Build 14; original signer. Host tests and static build only; Android UI, log export and live HA acceptance pending.
+
+## 0.6.1 — 2026-12-26
+- Photo-only tablet setup: a selected photo application permits a blank HA dashboard URL. At least one valid display destination is required; malformed nonempty URLs are rejected.
+- Persist a valid requested mode atomically when settings are saved. Reject Panel/reload commands without a dashboard, report not_configured and avoid creating/reloading a WebView. MQTT/device identity and existing HA cookies remain unchanged.
+- Reveal/hide icons for typed MQTT password, PIN creation/confirmation and settings unlock. Passwords masked by default; HA login page unchanged.
+- Build 13; same signer. Android physical acceptance pending.
+
+## 0.6.0 — 2026-12-26
+- Native tablet settings: persistent navigation for Overview, Display, Connections, Diagnostics, Security, Permissions; grouped cards, switches, labeled fields, fixed Save action. Updates appear in Overview even during first setup.
+- Settings PIN optional. Existing PIN retained unless explicitly switched off and saved; remove stored PIN hash/salt and cooldown atomically, without clearing other settings. Fresh setup may omit PIN. Local settings access and startup escape work without PIN when disabled.
+- Optional minute-scale pixel shift only for visible idle Panel; Photos untouched. It cannot guarantee burn-in protection. No periodic blind HA refresh.
+- Optional dashboard disconnect watchdog: two explicit disconnected samples, idle foreground Panel only, minimum five minutes between automatic reloads; unknown state never reloads. Existing HA credentials/cookies remain; heartbeat republishes MQTT availability once per minute. Existing CPU/Wi-Fi locks and MQTT reconnect retained.
+- Build 12, same signing identity. Physical runtime and UI validation pending.
+
+## 0.5.4 — 2026-12-26
+- Wireless update smoke-test build: show the 0.5.4 marker in the App updates heading.
+- Build 11, original signer; no changes to HA, MQTT, kiosk control or the updater logic.
+
+## 0.5.3 — 2026-12-26
+- Show App updates and installed version at the top of first setup, without requiring a dashboard URL, MQTT credentials, PIN creation, or saving settings.
+- The first-setup updater is allowed only before a PIN exists, on the current foreground screen, and not during a pending settings save. Configured devices still require authenticated maintenance; explicit Android installer confirmation and all APK identity/checksum checks are unchanged.
+- Build 10, original package and signer. No changes to HA dashboard, MQTT or kiosk control. Android updater acceptance pending.
+
+## 0.5.2 — 2026-12-26
+- Manual launcher entry presents a 5-second recovery countdown. Open settings before the countdown expires, then authenticate using the kiosk PIN; the countdown stops while the PIN is entered. Automatic HA, service, boot, HOME alias and notification entry do not show the countdown.
+- Add non-destructive Exit Kiosk / Android Home and Resume kiosk in protected settings. Local pause persists through restart, stops control/MQTT, preserves target state, credentials, device ID and existing Android privileges; manual launcher reentry can resume after countdown. Normal bars restored in pause/settings.
+- Add hidden top-right hold gesture and more forgiving five-tap gesture. Full Device Owner release remains separate; owner-managed HOME is not changed by temporary exit.
+- Move Reload dashboard to top of settings and flush existing WebView cookies around teardown/origin changes. No credential reset or dashboard modifications.
+- Remove 0.5.1 test marker. Build 9, same app ID and signer. Physical tablet acceptance pending.
+
+## 0.5.1 — 2026-12-26
+- Add a visible wireless-update test marker in PIN-protected App updates settings.
+- Patch release, build 8, same package and signing identity. No changes to MQTT, HA, or screen control.
+
+## 0.5.0 — 2026-12-26
+- PIN-protected App updates section: installed version, Check for updates, verified download, explicit Install update.
+- Fixed public GitHub Releases endpoint; stable tags and exact versioned APK name, HTTPS redirects restricted, bounded metadata and APK, mandatory SHA-256 digest, package/version/signing certificate checks, strictly increasing installed build before installer launch.
+- APK held in private cache; non-exported read-only content provider grants the Android package installer temporary access. No background download, silent install or new HA/MQTT behavior.
+- Android install-unknown-apps permission is optional and manually granted to this app on first in-app install. Original signer retained; code 7 exceeds the prior rollback code 6.
+- Host tests and static signing verification only; real Android updater and persistence acceptance pending.
+
 ## 0.4.0 — 2026-12-26
 - Two independent named MQTT tablets, stable scoped identity for fresh installs and legacy ID migration.
 - Panel/Photos target with selected installed launcher app, actual verification and unknown reasons. No Device Owner needed for attempted background launch, manual overlay/usage access required.

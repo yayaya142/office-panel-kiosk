@@ -42,7 +42,7 @@ class ModeObserver(private val context:Context){
         if(!screenOn)return ModeObservation("unknown","screen_off")
         if(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)return ModeObservation("unknown","keyguard_locked")
         val a=MainActivity.current
-        if(a?.isInForeground==true && a.hasWindowFocus() && !a.settingsOpen)return ModeObservation("Panel")
+        if(a?.isInForeground==true && a.hasWindowFocus() && !a.settingsOpen)return if(a.config.dashboardConfigured)ModeObservation("Panel") else ModeObservation("unknown","dashboard_not_configured")
         if(!allowed()){cursor=0;resumed=null;return ModeObservation("unknown","usage_access_required")}
         val now=System.currentTimeMillis()
         val mono=SystemClock.elapsedRealtime()
@@ -69,6 +69,19 @@ class ModeObserver(private val context:Context){
 }
 /** Global system brightness is a setting, not a physical backlight measurement. */
 object DeviceBrightness{
+    fun isAuto(context:Context)=runCatching{
+        Settings.System.getInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS_MODE,0)==Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    }.getOrDefault(false)
+    fun applyMode(context:Context,automatic:Boolean,level:Int):String?{
+        if(!Settings.System.canWrite(context))return "write_settings_required"
+        return try{
+            val mode=if(automatic)Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            if(!Settings.System.putInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS_MODE,mode) ||
+                Settings.System.getInt(context.contentResolver,Settings.System.SCREEN_BRIGHTNESS_MODE,-1)!=mode)"brightness_mode_not_confirmed"
+            else if(automatic)null else apply(context,level)
+        }catch(_:Exception){"brightness_write_failed"}
+    }
+
     fun apply(context:Context,level:Int):String?{
         if(!Settings.System.canWrite(context))return "write_settings_required"
         val r=context.contentResolver

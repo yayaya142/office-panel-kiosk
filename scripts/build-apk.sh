@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 BT="${ANDROID_BUILD_TOOLS:-$ANDROID_SDK_ROOT/build-tools/36.0.0}"
 PL="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
 source version.properties
+if [[ "${RECOVERY:-0}" != 1 ]]; then ./scripts/check-release-docs.sh; fi
 PAHO="$(./scripts/mqtt-dependency.sh)"
 OUT="$PWD/build/standalone"
 MANIFEST=app/src/main/AndroidManifest.xml

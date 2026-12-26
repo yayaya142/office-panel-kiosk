@@ -9,12 +9,46 @@ class MqttFailure(val reason:String):Exception(reason)
 class BrokerConnection(val uri:String,val user:String,val password:CharArray):AutoCloseable{
     override fun close(){password.fill('\u0000')}
 }
+/** Safe diagnostic codes; never return Throwable.message or a host/credential. */
+internal object MqttDiagnostics {
+    fun code(error:Throwable):String {
+        val chain=generateSequence(error){it.cause?.takeIf{cause->cause!==it}}.take(8).toList()
+        val known=chain.filterIsInstance<MqttFailure>().firstOrNull()
+        if(known!=null)return known.reason.takeIf{it.matches(Regex("[a-z_]{1,64}"))} ?: "connection_failed"
+        if(chain.filterIsInstance<MqttException>().any{it.reasonCode in listOf(4,5)})return "authentication_failed"
+        if(chain.any{it is javax.net.ssl.SSLException || it is java.security.cert.CertificateException})return "tls_failed"
+        if(chain.any{it is java.net.UnknownHostException})return "broker_resolution_failed"
+        if(chain.any{it is java.net.SocketTimeoutException} || chain.filterIsInstance<MqttException>().any{it.reasonCode==32000})return "connection_timeout"
+        if(chain.any{it is java.net.ConnectException})return "connection_refused_or_unreachable"
+        if(chain.any{it is java.net.NoRouteToHostException})return "broker_unreachable"
+        return "connection_failed"
+    }
+    /** Separate transient client; only CONNECT/DISCONNECT, never subscribe, publish, will or device ID. */
+    fun probe(connection:BrokerConnection):String=connection.use{broker->
+        val client=MqttClient(broker.uri,"opk-test-"+java.util.UUID.randomUUID().toString().replace("-","").take(12),MemoryPersistence())
+        try{
+            client.setTimeToWait(8_000)
+            client.connect(MqttConnectOptions().apply{
+                mqttVersion=MqttConnectOptions.MQTT_VERSION_3_1_1
+                isCleanSession=true;isAutomaticReconnect=false;connectionTimeout=6;keepAliveInterval=20
+                userName=broker.user;password=broker.password
+                if(broker.uri.startsWith("ssl://"))isHttpsHostnameVerificationEnabled=true
+            })
+            "connected"
+        }catch(e:Exception){code(e)}
+        finally{
+            if(client.isConnected)runCatching{client.disconnect(1000)}
+            runCatching{client.close(true)}
+        }
+    }
+}
+
 /** Same dependency and transport in Android and host integration tests. */
 class MqttLink(private val topics:MqttTopics,private val broker:BrokerConnection,private val wakeWorker:()->Unit={}):AutoCloseable{
     val inbox=MqttInbox(topics)
     private val client=MqttClient(broker.uri,"opk_${topics.id}",MemoryPersistence())
     val connected get()=client.isConnected
-    fun connect(){
+    fun connect(log:(String)->Unit={}){
         client.setTimeToWait(6000)
         client.setCallback(object:MqttCallback{
             override fun connectionLost(cause:Throwable?){wakeWorker()}
@@ -36,7 +70,9 @@ class MqttLink(private val topics:MqttTopics,private val broker:BrokerConnection
             if(broker.uri.startsWith("ssl://"))isHttpsHostnameVerificationEnabled=true
         }
         client.connect(options)
-        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1,1,1))
+        log("MQTT broker login accepted; subscribing to control topics")
+        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1,1,1,0))
+        log("MQTT subscriptions accepted; waiting for retained synchronization")
         // Mosquitto queues retained subscription replay before a later self-published marker.
         // A unique non-retained marker proves our callback has drained preceding messages.
         val nonce=java.util.UUID.randomUUID().toString().replace("-","")
@@ -44,6 +80,7 @@ class MqttLink(private val topics:MqttTopics,private val broker:BrokerConnection
         val until=System.nanoTime()+6_000_000_000L
         while(connected && !inbox.synced(nonce) && System.nanoTime()<until)Thread.sleep(20)
         if(!inbox.synced(nonce))throw MqttFailure("retained_sync_failed")
+        log("MQTT retained synchronization complete")
     }
     fun publish(p:MqttPublication){client.publish(p.topic,p.payload.toByteArray(Charsets.UTF_8),p.qos,p.retain)}
     override fun close(){
@@ -97,14 +134,16 @@ class MqttSupervisor(
             var connectedAt=0L
             try{
                 phase="discovering"
+                log("MQTT receiver resolving broker")
                 val syncGeneration=syncEpoch()
                 val t=topics()
                 endpoint=resolve()
                 if(!active(epoch))continue
                 phase="connecting"
+                log("MQTT receiver endpoint resolved; connecting")
                 val session=MqttLink(t,endpoint,::networkAvailable)
                 link=session
-                session.connect()
+                session.connect(log)
                 if(!active(epoch))continue
                 var sent=emptyMap<String,String>()
                 fun publishState(force:Boolean=false){
@@ -120,18 +159,22 @@ class MqttSupervisor(
                 // Merge persisted fallback only after retained replay. Screen OFF first, then
                 // mode/brightness, screen ON last, so mode never wakes the display by itself.
                 fun process(commands:List<MqttCommand>){
-                    for(c in commands){
+                    for(c in commands.sortedBy{if(it.action==MqttAction.EXIT)0 else 1}){
                         if(!active(epoch) || !session.connected)break
                         val outcome=runCatching{execute(c)}.getOrElse{MqttOutcome("operation_failed")}
                         val action=c.action.name.lowercase(java.util.Locale.ROOT)
-                        if(outcome.error!=null)lastError="$action:"+outcome.error
-                        else if(lastError.startsWith("$action:") || lastError=="invalid_command")lastError="none"
+                        if(outcome.error!=null){lastError="$action:"+outcome.error;log("MQTT command error: $lastError")}
+                        else {
+                            log("MQTT command accepted: $action")
+                            if(lastError.startsWith("$action:") || lastError=="invalid_command")lastError="none"
+                        }
                         if(outcome.defer)session.inbox.retry(c)
                         publishState(true)
                     }
                 }
                 process(afterSync(syncGeneration,session.inbox.take()))
                 if(!active(epoch))continue
+                log("MQTT publishing HA discovery and state")
                 announce()
                 connectedAt=System.nanoTime()
                 phase="online";log("MQTT online")
@@ -147,19 +190,15 @@ class MqttSupervisor(
                     else {
                         val heartbeat=now-fullAt>=60_000_000_000L
                         publishState(force||heartbeat)
-                        if(heartbeat)fullAt=now
+                        if(heartbeat){session.publish(MqttPublication(t.availability,"online"));fullAt=now}
                     }
                     waitFor(1000,epoch,observedSignal)
                 }
                 if(active(epoch))throw MqttFailure("connection_lost")
             }catch(e:Exception){
                 if(active(epoch)){
-                    phase=when(e){
-                        is MqttFailure->e.reason
-                        is MqttException->if(e.reasonCode in listOf(4,5))"authentication_failed" else "reconnecting"
-                        else->"reconnecting"
-                    }
-                    log("MQTT unavailable; retry scheduled")
+                    phase=MqttDiagnostics.code(e)
+                    log("MQTT connection: $phase; retry scheduled")
                 }
             }finally{
                 link?.close()
