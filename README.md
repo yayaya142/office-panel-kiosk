@@ -35,3 +35,6 @@ Use separately signed OfficePanelKiosk-0.3.0-rollback.apk (code 6, original 0.3.
 - [Recovery](docs/RECOVERY.md) — revert/uninstall.
 - [Testing](docs/TESTING.md) — results and physical plan.
 - [Changelog](CHANGELOG.md).
+
+- [Releasing and planned in-app updates](docs/RELEASING.md) — safe release workflow, signing, update requirements.
+- [Security](SECURITY.md) — private credentials, local network and signing precautions.

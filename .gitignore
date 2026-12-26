@@ -11,3 +11,14 @@ signing.properties
 *.apk
 *.dex
 *.log
+# Never publish signing material, local credentials, or developer-specific secrets.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*signing-password.txt
+*keystore-password.txt
+secrets/
+.private-signing/
