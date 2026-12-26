@@ -78,6 +78,17 @@ class ApiRouter(private val token:()->String, private val actions:ApiActions) {
     }
 }
 class HttpProblem(val status:Int, val reason:String): IOException(reason)
+/** Absolute request deadline as well as per-read timeout, mitigating slow clients. */
+private class DeadlineInput(private val socket:Socket):FilterInputStream(socket.getInputStream()){
+    private val deadline=System.nanoTime()+5_000_000_000L
+    private fun checkTime(){
+        val left=(deadline-System.nanoTime())/1_000_000
+        if(left<=0) throw SocketTimeoutException("Request deadline")
+        socket.soTimeout=left.coerceIn(1,2500).toInt()
+    }
+    override fun read():Int { checkTime(); return super.read() }
+    override fun read(b:ByteArray,off:Int,len:Int):Int { checkTime(); return super.read(b,off,len) }
+}
 object HttpCodec {
     private fun line(input:InputStream, limit:Int):String {
         val b = ByteArrayOutputStream()
@@ -146,7 +157,7 @@ class LocalServer(port:Int, private val router:ApiRouter, private val log:(Strin
                 val s=listener.accept(); sockets.add(s)
                 try { pool.execute { try { s.use { socket ->
                     socket.soTimeout=2500
-                    val result=if(!Lan.allowed(socket.inetAddress)) errorReply(403,"local_network_only") else try { router.route(HttpCodec.read(BufferedInputStream(socket.getInputStream()))) } catch(p:HttpProblem) { errorReply(p.status,p.reason) } catch(_:SocketTimeoutException) { errorReply(400,"request_timeout") } catch(_:Exception) { errorReply(503,"operation_failed") }
+                    val result=if(!Lan.allowed(socket.inetAddress)) errorReply(403,"local_network_only") else try { router.route(HttpCodec.read(BufferedInputStream(DeadlineInput(socket)))) } catch(p:HttpProblem) { errorReply(p.status,p.reason) } catch(_:SocketTimeoutException) { errorReply(400,"request_timeout") } catch(_:Exception) { errorReply(503,"operation_failed") }
                     HttpCodec.write(socket.getOutputStream(),result)
                 } } catch(_:IOException) {} finally { sockets.remove(s) } } }
                 catch(_:RejectedExecutionException){ sockets.remove(s); s.close() }
