@@ -1,0 +1,9 @@
+paho.jar: OK
+PASS Mosquitto refuses wrong credentials
+PASS real broker: discovery, retained screen and brightness, retained reload ignored
+PASS command failure publishes actual and error; nonretained reload works
+PASS HA birth republishes discovery and states
+PASS real Last Will after abrupt process death
+PASS graceful offline and reconnect retained updates
+PASS broker restart + changed loopback IP, retained state and command recovery
+7 live Mosquitto groups passed (host-only, no Android/HA)

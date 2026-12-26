@@ -1,18 +1,11 @@
-# Local HTTP API — v1 (contract for HA agent)
+# Local HTTP diagnostic API — v1 (0.3.0)
+**MQTT is the only remote control plane. See [MQTT.md](MQTT.md).** HTTP is explicitly opt-in, disabled by default even when upgrading an old installation without the new flag. No reserved tablet IP is needed for HA. When enabled the API accepts only directly attached private LAN or loopback; no port forwarding, reverse proxy or public internet exposure. HTTP remains plaintext.
 
-Base http://<tablet-lan-ip>:2324/api/v1 (configurable port). HA owns automation, presence and timing. The app executes commands only. Reserve tablet's LAN IP; HA must be on directly attached private subnet. Other VLAN/subnet may be refused. Loopback allowed for diagnostics. **HTTP plaintext: trusted LAN only, no port forwarding, reverse proxy or public exposure.**
-
-Every request carries Authorization: Bearer <device-token>. 32 random bytes encoded base64url, 43 chars. View/rotate token in PIN-protected settings; old invalid immediately. Store in HA secrets (including Bearer prefix in header). No token via URL, cookie or query. One HTTP 1.0/1.1 request per connection (Host required for HTTP 1.1); no chunked transfer or Expect; JSON responses with Cache-Control no-store. Exact paths, no query/trailing slash. Empty body except brightness. Recommended timeout 12 seconds (3s transition check plus queue/main dispatch/network); status check then bounded retry on transient failure. Don't send simultaneous opposing commands. In v0.2.0, overlapping screen commands return 409 screen_command_busy instead of occupying workers. PIN-unlocked local settings temporarily pause remote mutations (5 min of inactivity maximum); poll status and retry after maintenance_remaining_seconds reaches zero. No desired-state change on a maintenance conflict.
-
-| Method | Path relative to /api/v1 | Body | Success |
-|---|---|---|---|
-| GET | /status | none | 200 status snapshot |
-| POST | /screen/on | none | 200 status, actual on, activity foreground, unlocked keyguard |
-| POST | /screen/off | none | 200 status, actual display STATE_OFF and non-interactive |
-| POST | /reload | none | 202 {"accepted":true}; accepted, not completed HA load |
-| POST | /brightness | {"level":42}, application/json | 200 {"brightness":42} |
-
-Brightness exactly one integer 0-100; no decimal, string, boolean, duplicate or extra fields. 0 maps to min physical 1% window brightness rather than screen off.
+Base `http://<tablet-lan-ip>:2324/api/v1` (configurable port). Every request requires `Authorization: Bearer <device-token>` (43-char random base64url token, view/rotate within PIN settings; no token in URL or logs). HTTP 1.1 Host required; one request per connection, strict parser, no chunked framing. Only GET /status with empty body returns 200. Former POST screen/on, screen/off, reload, brightness routes return 405 diagnostics_read_only for authorized callers. Use MQTT for all control.
+~~~bash
+# illustrative local diagnosis only; never put real token in a command log
+curl --fail-with-body -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" http://192.168.1.50:2324/api/v1/status
+~~~
 
 ## Status snapshot example (illustrative values)
 ~~~json
@@ -24,10 +17,12 @@ Brightness exactly one integer 0-100; no decimal, string, boolean, duplicate or 
   "charging": true,
   "device_owner": true,
   "lock_task_active": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "uptime_seconds": 3600,
   "brightness": 70,
   "api_listening": true,
+  "http_enabled": true,
+  "mqtt_state": "online",
   "battery_exempt": true,
   "display_state": "on",
   "dashboard_state": "ready",
@@ -47,7 +42,7 @@ Brightness exactly one integer 0-100; no decimal, string, boolean, duplicate or 
 - version string; uptime_seconds monotonic seconds since receiver started.
 - brightness desired 0–100; api_listening and battery_exempt booleans. No URLs or secrets.
 - Additional fields introduced in 0.2.0 (original keys preserved): display_state string (on/off/doze/other); dashboard_state string (idle/loading/ready/login_required/retrying/unavailable; login_required added in 0.2.1); maintenance_remaining_seconds and manual_grace_seconds nonnegative integers (see below); screen_test_active, cpu_lock_held, wifi_lock_held, network_available and device_admin booleans. Network available describes Android default network, not HA reachability. Held locks do not prove OEM idle survival.
-- Screen-specific 409/503 includes same state snapshot plus error when available; immediate busy can return error only. Use screen_on and display_state for actual state; API 200 for off requires physical STATE_OFF. No mutation when a request is rejected as maintenance/busy/test.
+- New fields: http_enabled Boolean and mqtt_state string (disabled, discovering, connecting, online, reconnecting, or safe failure reason). No broker names, IPs, credentials or topics containing secrets. Screen commands are now reported by MQTT state/error; actual off requires physical STATE_OFF. No mutation on diagnostic HTTP requests.
 
 ## Dashboard state (0.2.1)
 - idle: Activity initialized but no load started.
@@ -63,54 +58,22 @@ For backward compatibility dashboard_loaded can be true while login_required. AP
 manual_grace_seconds is the ceiling of remaining monotonic time until the **next automatic-off attempt**, not necessarily time since manual touch. Only used when desired_on=false and an actual on/wake or failed off needs correction. No deadline or expired deadline yields 0; it cannot prove actual off.
 - Startup/service restart observes an already-on screen with desired off: 15 s from observation. A screen-on transition associated with ACTION_POWER_CONNECTED within 5 s before or after wake: 15 s from wake, unless the app has received touch since wake. Other observed wake (including physical power button): 120 s. Cause is heuristic; Android does not supply the exact wake cause to this app.
 - Touch DOWN/MOVE/UP delivered to MainActivity with actual on and desired off resets to 120 s from the last touch. Touch outside the app and hardware button events are not observed directly. Duplicate screen broadcasts do not extend it. Touch takes precedence over charger association.
-- Explicit authorized screen/off cancels grace and tries lockNow immediately; it does not wait 15/120 s. Rejected commands do not change desired or grace. Screen/on sets desired on, clears the deadline; automatic off stops. Actual screen off clears deadline. If an off attempt fails or actual off is not observed, retries after 10, 20, 40 then up to 60 s (time included in this field).
+- Explicit accepted MQTT OFF cancels grace and tries lockNow immediately; it does not wait 15/120 s. Rejected commands do not change desired or grace. MQTT ON sets desired on, clears the deadline; automatic off stops. Actual screen off clears deadline. If an off attempt fails or actual off is not observed, retries after 10, 20, 40 then up to 60 s (time included in this field).
 - Watchdog checks every ~1 s on / ~2 s off when scheduled; no real-time guarantee. Automatic off waits while a command, screen test, or PIN maintenance is active. Timer can be 0 while maintenance suspends action. Maintenance is independent: max 300 s from last settings interaction; see maintenance_remaining_seconds. Active Device Admin, running service and working OS are required for physical off.
 
 ## Persistence and boot
-Accepted desired_on is synchronously persisted before the OS action; defaults to true on fresh install. The brightness setting (default 70) is also synchronously persisted before acknowledging /brightness as of 0.2.1, with 503 persistence_failed if commit fails. Both survive ordinary reboot/update in the same app data, not uninstall/clear/reset. Brightness applies to the kiosk window when present, not to Android globally; if Activity is absent it is applied on next creation. 0 is mapped to a minimum of 1% physical window brightness.
-BootReceiver attempts to start control after BOOT_COMPLETED (normal credential-encrypted storage; user may need to unlock first). Only active/managed Device Owner also automatically starts dashboard/HOME. No forced screen on at boot solely because desired_on=true. If OS/launcher comes up on, desired=true keeps kiosk window on; if actual off, it waits for an explicit ON or physical wake. If desired=false and initial observed screen on, automatic off is attempted after 15 s (unless touched/maintenance), not during bootloader. Actual and desired can differ. Non-owner boot may start service without dashboard; background start restrictions can prevent a remote ON bringing it forward. Client should wait until API reachable, inspect both state fields, then reconcile with a fresh command only if automation calls for it. Do not assume an HTTP timeout is success. No physical reboot or battery/Doze reliability proof yet.
+Accepted desired_on is synchronously persisted before the OS action; defaults to true on fresh install. The brightness setting (default 70) is also synchronously persisted before reporting command success/state as of 0.2.1, with persistence_failed if commit fails. Both survive ordinary reboot/update in the same app data, not uninstall/clear/reset. Brightness applies to the kiosk window when present, not to Android globally; if Activity is absent it is applied on next creation. 0 is mapped to a minimum of 1% physical window brightness.
+BootReceiver attempts to start control after BOOT_COMPLETED (normal credential-encrypted storage; user may need to unlock first). Only active/managed Device Owner also automatically starts dashboard/HOME. No forced screen on at boot solely because desired_on=true. If OS/launcher comes up on, desired=true keeps kiosk window on; if actual off, it waits for an explicit ON, retained ON replay or physical wake. If desired=false and initial observed screen on, automatic off is attempted after 15 s (unless touched/maintenance), not during bootloader. Actual and desired can differ. Non-owner boot may start service without dashboard; background start restrictions can prevent a remote ON bringing it forward. HA uses the retained MQTT command/state contract and availability instead of the tablet IP. Do not assume an unavailable device or missing confirmation succeeded. No physical reboot or battery/Doze reliability proof yet.
 
-## Errors
-| Code | Error field | Meaning |
-|---|---|---|
-| 400 | invalid_level, unexpected_body, incomplete_request, bad_line_ending, invalid_header, bad_request, unsupported_framing, invalid_length, incomplete_body, request_timeout, host_required, invalid_utf8 | malformed request |
-| 401 | unauthorized | missing/incorrect token |
-| 403 | local_network_only | peer not local private/on-link or loopback |
-| 404 | not_found | unknown path |
-| 405 | method_not_allowed | wrong method |
-| 409 | device_admin_required, wake_failed, lock_failed, settings_open, screen_command_busy, maintenance_active, screen_test_active, control_disabled, reload_in_progress | OS prerequisite/action unavailable, temporary local maintenance, concurrent command or reload already loading |
-| 413 | body_too_large | >1024 bytes |
-| 415 | expected_application_json | brightness Content-Type missing/invalid |
-| 431 | headers_too_large | >8KiB / too many headers |
-| 503 | operation_failed, screen_transition_not_confirmed, dashboard_unavailable, persistence_failed, server_busy | OS/UI action not confirmed / Activity unavailable / persistence or bounded queue failure |
-
-Example {"error":"unauthorized"}. Parser may reject malformed requests before auth; never executes a command before valid token. If connection closed/timeouts due overload/network/OS kill, don't assume success.
-
-## Examples (dummy token)
-~~~bash
-BASE='http://192.168.1.50:2324/api/v1'
-TOKEN='EXAMPLE_ONLY_REPLACE_WITH_DEVICE_TOKEN'
-curl --fail-with-body -H "Authorization: Bearer $TOKEN" "$BASE/status"
-curl --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" "$BASE/screen/on"
-curl --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" "$BASE/screen/off"
-curl --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" "$BASE/reload"
-curl --fail-with-body -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"level":55}' "$BASE/brightness"
-~~~
-
-Illustrative HA rest_command for its agent (not installed or executed):
-~~~yaml
-rest_command:
-  office_panel_on:
-    url: "http://192.168.1.50:2324/api/v1/screen/on"
-    method: POST
-    headers:
-      Authorization: !secret office_panel_bearer_header
-    timeout: 12
-  office_panel_off:
-    url: "http://192.168.1.50:2324/api/v1/screen/off"
-    method: POST
-    headers:
-      Authorization: !secret office_panel_bearer_header
-    timeout: 12
-~~~
-Replace fake IP with reserved LAN IP; secret stores full Bearer header. HA agent decides status polling and retry, never logs token.
+## Diagnostics errors
+| Code | Meaning |
+|---|---|
+| 400 | malformed request / body / framing / Host |
+| 401 | missing or wrong Bearer token |
+| 403 | peer not on directly attached private network |
+| 404 | unknown route |
+| 405 | invalid method or diagnostics_read_only on former write routes |
+| 413 | oversized body |
+| 431 | oversized headers |
+| 503 | unavailable / bounded queue overload |
+When disabled, no listening socket; no HTTP response. See MQTT.md for remote command errors. No real addresses, credentials or tokens are stored here.

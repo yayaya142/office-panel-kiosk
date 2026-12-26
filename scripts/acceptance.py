@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Authorized LAN acceptance runner; no ADB and no HA modification.
+"""LEGACY 0.2.x HTTP acceptance runner (0.3.0 uses scripts/mqtt-acceptance.py).
+Authorized LAN acceptance runner; no ADB and no HA modification.
 Only execute after the owner has approved physical screen cycling.
 Prompts for the token without echo. Reports timing and actual desired/physical status.
 """

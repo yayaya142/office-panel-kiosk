@@ -200,5 +200,42 @@ fun main(){
             check(ok && srv.healthy)
         }
     }
+    checkCase("MQTT settings validation and optional HTTP diagnostics"){
+        check(MqttSettings().valid() && !MqttSettings().enabled)
+        check(MqttSettings(true,"ha.example.local",1883).valid())
+        check(MqttSettings(true,"192.168.1.7",8883,true).valid())
+        check(MqttSettings(true,"2001:db8::1",1883).valid())
+        for(host in listOf("http://evil","host:1883","user@host","a..b","host/","host?","host#","bad host"))
+            check(!MqttSettings(true,host).valid())
+        check(!MqttSettings(true,"",1883,true).valid())
+        check(!MqttSettings(true,"",0).valid())
+        val diagnostic=ApiRouter({token},a,readOnly=true)
+        val before=calls.get()
+        check(diagnostic.route(ApiRequest("GET",status,auth,"")).code==200)
+        check(diagnostic.route(ApiRequest("POST",on,auth,"")).code==405)
+        check(calls.get()==before)
+    }
+    checkCase("MQTT discoveries one stable device, retained desired vs actual, nonretained reload"){
+        val t=MqttTopics("a".repeat(32),"0.3.0")
+        val d=t.discoveries();check(d.size==10 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
+        val sw=d.first{it.topic.contains("/switch/")};check(sw.payload.contains(""""optimistic":false""") && sw.payload.contains(""""retain":true""") && sw.payload.contains(t.screenSet))
+        val reload=d.first{it.topic.contains("/button/")};check(reload.payload.contains(""""retain":false""") && reload.payload.contains(""""qos":0"""))
+        val state=t.state(mapOf("screen_on" to "true","desired_on" to "false","display_state" to "on","brightness" to "42"),"lock_failed").associate{it.topic to it.payload}
+        check(state[t.root+"/screen/state"]=="ON" && state[t.root+"/screen/desired"]=="OFF" && state[t.root+"/error/state"]=="lock_failed")
+        check(t.state(mapOf("screen_on" to "false","display_state" to "doze"),"none").first().payload=="None")
+    }
+    checkCase("MQTT command exact schema, bounded mailbox, retained reload rejected"){
+        val t=MqttTopics("b".repeat(32),"0.3.0");val i=MqttInbox(t)
+        check(t.command(t.screenSet,"on",false)==null)
+        check(t.command(t.brightSet,"40.0",true)?.value=="40")
+        for(x in listOf("NaN","101","-1","1.5","01"," 5","1e2"))check(t.command(t.brightSet,x,false)==null)
+        i.receive(t.reloadSet,"PRESS".toByteArray(),true);check(i.take().isEmpty())
+        repeat(1000){i.receive(t.brightSet,(it%101).toString().toByteArray(),true)}
+        i.receive(t.screenSet,"ON".toByteArray(),true);i.receive(t.screenSet,"OFF".toByteArray(),false)
+        val commands=i.take();check(commands.size==2 && commands.last().value=="OFF")
+        i.receive(t.screenSet,"ON".toByteArray(),false);i.retry(commands.last());check(i.take().single().value=="ON")
+        i.receive(t.birth,"online".toByteArray(),false);check(i.birth() && !i.birth())
+        i.receive(t.brightSet,ByteArray(1000),false);check(i.invalid() && !i.invalid())
+    }
     println("$count test groups passed")
 }

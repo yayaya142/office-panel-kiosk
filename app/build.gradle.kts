@@ -1,3 +1,4 @@
+// MQTT transport uses Eclipse Paho Java (no additional Android service).
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val kioskVersion = java.util.Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
 android {
@@ -17,3 +18,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildTypes { release { isMinifyEnabled = false } }
 }
+dependencies { implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5") }

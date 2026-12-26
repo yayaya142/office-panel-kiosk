@@ -38,6 +38,21 @@ class Config(context:Context) {
         if(before==v)true else if(p.edit().putInt("brightness",v).commit())true
         else{p.edit().putInt("brightness",before).apply();false}
     }
+    val httpEnabled get()=p.getBoolean("http_enabled",false)
+    val mqttSettings get()=MqttSettings(p.getBoolean("mqtt_enabled",false),p.getString("mqtt_host","")!!,
+        p.getInt("mqtt_port",1883),p.getBoolean("mqtt_tls",false),p.getString("mqtt_nsd_name","")!!)
+    val hasMqttCredentials get()=p.getString("mqtt_secret",null)!=null
+    fun mqttCredentials():MqttCredentials=MqttVault.open(p.getString("mqtt_secret",null) ?: error("credentials_missing"))
+    val mqttId:String get()=synchronized(lock){
+        p.getString("mqtt_id",null) ?: java.util.UUID.randomUUID().toString().replace("-","").also{
+            check(p.edit().putString("mqtt_id",it).commit())
+        }
+    }
+    fun rememberMqttService(name:String,expected:MqttSettings):Boolean=synchronized(lock){
+        if(mqttSettings!=expected || expected.host.isNotEmpty())false
+        else if(expected.serviceName.isNotEmpty())expected.serviceName==name
+        else p.edit().putString("mqtt_nsd_name",name).commit()
+    }
     val configured get()=SettingsValidation.urlOk(url) && hasPin
     val hasPin get()=p.contains("pin_hash") && p.contains("pin_salt")
     private fun newToken():String{
@@ -50,14 +65,21 @@ class Config(context:Context) {
     val token:String get()=synchronized(lock){p.getString("token",null) ?: newToken()}
     fun rotateToken():String=synchronized(lock){newToken()}
     /** All user-visible settings and a new PIN are one disk transaction. Old keys are retained for updates. */
-    fun save(draft:SettingsDraft, pin:PinCredential?):Boolean = synchronized(lock){
+    fun save(draft:SettingsDraft, pin:PinCredential?, encryptedMqtt:String?=null):Boolean = synchronized(lock){
         require(SettingsValidation.valid(draft) && (hasPin || pin!=null))
-        val keys=mutableListOf("url","port","refresh","brightness","daily_enabled","enabled")
+        require(!draft.mqtt.enabled || hasMqttCredentials || encryptedMqtt!=null)
+        val keys=mutableListOf("url","port","refresh","brightness","daily_enabled","enabled","http_enabled",
+            "mqtt_enabled","mqtt_host","mqtt_port","mqtt_tls","mqtt_nsd_name")
+        if(encryptedMqtt!=null)keys.add("mqtt_secret")
         if(pin!=null)keys.addAll(listOf("pin_salt","pin_hash","pin_attempts","pin_until"))
         val previous=p.all.filterKeys{it in keys}
         val edit=p.edit().putString("url",draft.url).putInt("port",draft.port)
             .putString("refresh",draft.refresh).putInt("brightness",draft.brightness)
             .putBoolean("daily_enabled",draft.dailyEnabled).putBoolean("enabled",true)
+            .putBoolean("http_enabled",draft.httpEnabled).putBoolean("mqtt_enabled",draft.mqtt.enabled)
+            .putString("mqtt_host",draft.mqtt.host).putInt("mqtt_port",draft.mqtt.port).putBoolean("mqtt_tls",draft.mqtt.tls)
+            .putString("mqtt_nsd_name",draft.mqtt.serviceName)
+        if(encryptedMqtt!=null)edit.putString("mqtt_secret",encryptedMqtt)
         if(pin!=null)edit.putString("pin_salt",pin.salt).putString("pin_hash",pin.hash).remove("pin_attempts").remove("pin_until")
         if(edit.commit())true
         else{

@@ -3,7 +3,7 @@
 # Requires running API 30 emulator with root-capable Google APIs image and no accounts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.2.1.apk}"
+: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.3.0.apk}"
 SERIAL="${SERIAL:-emulator-5554}"
 [[ "$SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Refusing non-emulator"; exit 1; }
 ad(){ adb -s "$SERIAL" "$@"; }
@@ -29,7 +29,7 @@ open(p+'/token','w').write(token)
 root=ET.Element('map')
 for n,v in {'url':'http://10.0.2.2:18080/','pin_salt':enc(salt),'pin_hash':enc(hashlib.pbkdf2_hmac('sha256',b'2468',salt,120000,32)),'token':token,'refresh':'04:30'}.items():ET.SubElement(root,'string',name=n).text=v
 ET.SubElement(root,'int',name='port',value='2324')
-for n,v in {'enabled':'true','desired':'true','managed':'false'}.items():ET.SubElement(root,'boolean',name=n,value=v)
+for n,v in {'enabled':'true','desired':'true','managed':'false','http_enabled':'true'}.items():ET.SubElement(root,'boolean',name=n,value=v)
 ET.ElementTree(root).write(p+'/prefs.xml',encoding='utf-8',xml_declaration=True)
 PY
 uid=$(ad shell dumpsys package com.officepanel.kiosk | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -1 | tr -d '\r')
@@ -109,22 +109,18 @@ echo "Invalid brightness status: $(api -o /dev/null -w '%{http_code}' -H 'Conten
 if ad emu redir add tcp:2325:2324 >/dev/null 2>&1; then
  echo "Emulator network redirection status:"; api http://127.0.0.1:2325/api/v1/status || true; echo
 fi
-echo "Screen OFF:"; api -X POST "$base/screen/off"; echo
-sleep 2
-ad shell dumpsys power | grep -E 'mWakefulness=|Display Power' | head -6 || true
-echo "Screen ON:"; time api -X POST "$base/screen/on"; echo
-echo "Status:"; api "$base/status"; echo
+echo "Former HTTP write route (expect 405 diagnostics_read_only):"
+api -X POST "$base/screen/off"; echo
+echo "Use protected settings local screen test; MQTT/Doze runtime separately requires isolated broker configured in UI."
+if open_settings && find_button "Test screen off for 5 seconds, then on"; then
+    sleep 2
+    echo "Local test after 2s:"; api "$base/status"; echo
+    sleep 6
+    echo "Local test after 8s:"; api "$base/status"; echo
+else
+    echo "WARNING: local screen test not exercised."
+fi
 echo "Fixture event counts:"; grep -oE '/event\?[^ ]+' "$tmp/fixture.log" | sort | uniq -c || true
-# Attempt a forced-idle round trip with screen off; explicit idle state in log.
-echo "Forced-idle test"; api -X POST "$base/screen/off"; echo
-ad shell dumpsys battery unplug
-ad shell dumpsys deviceidle force-idle
-ad shell dumpsys deviceidle get deep
-echo "Doze GET:"; api "$base/status"; echo
-echo "Doze ON:"; time api -X POST "$base/screen/on"; echo
-ad shell dumpsys deviceidle unforce
-ad shell dumpsys battery reset
-echo "After idle:"; api "$base/status"; echo
 ad shell dumpsys activity activities | grep -E 'mResumedActivity|mLockTaskModeState' | head -10 || true
 
 # Attempt documented normal release from PIN-protected settings on API 30.

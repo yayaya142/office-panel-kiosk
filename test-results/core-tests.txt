@@ -25,12 +25,7 @@ PASS live loopback socket API
 PASS transactional TCP bind, listener replacement and failed bind cleanup
 PASS concurrent TCP requests complete, close releases listener
 PASS bounded socket overload returns busy and listener recovers
-27 test groups passed
-test_first_on (__main__.AcceptanceClientTests.test_first_on) ... ok
-test_long_off_no_poll_and_power_check (__main__.AcceptanceClientTests.test_long_off_no_poll_and_power_check) ... ok
-test_mismatched_power_no_screen_command (__main__.AcceptanceClientTests.test_mismatched_power_no_screen_command) ... ok
-
-----------------------------------------------------------------------
-Ran 3 tests in 1.578s
-
-OK
+PASS MQTT settings validation and optional HTTP diagnostics
+PASS MQTT discoveries one stable device, retained desired vs actual, nonretained reload
+PASS MQTT command exact schema, bounded mailbox, retained reload rejected
+30 test groups passed

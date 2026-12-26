@@ -432,8 +432,29 @@ class MainActivity:Activity(){
             override fun onStartTrackingTouch(seekBar:SeekBar?){}
             override fun onStopTrackingTouch(seekBar:SeekBar?){}
         })
-        heading(p,"Screen control API")
-        val port=field(p,"Local API port",config.port.toString(),"2324",InputType.TYPE_CLASS_NUMBER)
+        heading(p,"Home Assistant MQTT")
+        val mqttSaved=config.mqttSettings
+        val mqttEnabled=CheckBox(this).apply{text="Enable MQTT control";isChecked=mqttSaved.enabled;p.addView(this)}
+        note(p,"Auto discovery uses Home Assistant's local advertisement. Leave broker host blank for automatic discovery.")
+        val mqttHost=field(p,"Broker host (optional)",mqttSaved.host,"Automatic (mDNS / NSD)",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val mqttPort=field(p,"MQTT port",mqttSaved.port.toString(),"1883",InputType.TYPE_CLASS_NUMBER)
+        val mqttName=field(p,"Preferred HA service name (optional)",mqttSaved.serviceName,"Automatically remember first unique instance")
+        val mqttTls=CheckBox(this).apply{text="TLS (manual hostname and trusted certificate required)";isChecked=mqttSaved.tls;p.addView(this)}
+        note(p,"Plain MQTT on port 1883 is unencrypted in transit. Only use a trusted LAN. Use a dedicated MQTT account.")
+        val mqttUser=field(p,"MQTT username (leave both credentials blank to keep)","","Dedicated account",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        val mqttPassword=field(p,"MQTT password","","Password",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        note(p,if(config.hasMqttCredentials)"Encrypted MQTT credentials saved" else "No MQTT credentials saved")
+        if(!first){
+            val mqttInfo=note(p,"MQTT: "+(KioskService.instance?.mqttPhase ?: "Unavailable"))
+            button(p,"Copy MQTT device ID"){
+                runCatching{copyText("Office Panel device ID",config.mqttId)}.onFailure{Toast.makeText(this,"Device ID unavailable",Toast.LENGTH_SHORT).show()}
+            }
+            button(p,"Refresh MQTT status"){mqttInfo.text="MQTT: "+(KioskService.instance?.mqttPhase ?: "Unavailable")}
+        }
+        heading(p,"HTTP diagnostics (optional)")
+        val httpEnabled=CheckBox(this).apply{text="Enable read-only HTTP status API";isChecked=config.httpEnabled;p.addView(this)}
+        note(p,"Disabled by default. Screen and brightness commands use MQTT.")
+        val port=field(p,"Diagnostic API port",config.port.toString(),"2324",InputType.TYPE_CLASS_NUMBER)
         if(!first){
             val address=note(p,apiAddress() ?: "No private IPv4 address detected")
             button(p,"Copy API address"){val a=apiAddress();address.text=a ?: "No private IPv4 address detected";if(a!=null)copyText("Office Panel API",a)}
@@ -449,7 +470,7 @@ class MainActivity:Activity(){
                 }
             }
             button(p,"Rotate API token"){
-                confirm("Rotate token?","The old HA token will immediately stop working.","Rotate"){
+                confirm("Rotate token?","The old diagnostic token will immediately stop working.","Rotate"){
                     runCatching{config.rotateToken()}.onSuccess{tokenText.text="API Bearer token: hidden";Toast.makeText(this,"Token rotated",Toast.LENGTH_SHORT).show()}
                         .onFailure{Toast.makeText(this,"Token could not be saved",Toast.LENGTH_LONG).show()}
                 }
@@ -469,28 +490,39 @@ class MainActivity:Activity(){
             if(!SettingsValidation.portOk(newPort)){port.error="Use port 1024–65535";return@button}
             if((!config.hasPin || newPin.isNotEmpty() || check.isNotEmpty()) && (!SettingsValidation.pinOk(newPin) || newPin!=check)){pin.error="PINs must match (4–12 digits)";return@button}
             if(!SettingsValidation.refreshOk(r)){refresh.error="Use HH:mm";return@button}
-            val draft=SettingsDraft(target,newPort!!,r,bright.progress,daily.isChecked)
+            val mqttDraft=MqttSettings(mqttEnabled.isChecked,mqttHost.text.toString().trim(),mqttPort.text.toString().trim().toIntOrNull() ?: 0,
+                mqttTls.isChecked,mqttName.text.toString().trim())
+            if(!mqttDraft.valid()){mqttPort.error="Check broker host and port; TLS requires manual host";return@button}
+            val newMqttUser=mqttUser.text.toString();val newMqttPassword=mqttPassword.text.toString()
+            val replaceMqtt=newMqttUser.isNotEmpty() || newMqttPassword.isNotEmpty()
+            if((replaceMqtt && !MqttSettings.credentialsValid(newMqttUser,newMqttPassword)) ||
+                (mqttDraft.enabled && !replaceMqtt && !config.hasMqttCredentials)){
+                mqttPassword.error="Enter both dedicated MQTT username and password";return@button
+            }
+            val draft=SettingsDraft(target,newPort!!,r,bright.progress,daily.isChecked,httpEnabled.isChecked,mqttDraft)
             val oldUrl=config.url
             savePending=true;save.isEnabled=false;result.text="Saving…"
             worker.execute{
                 val prepared=runCatching{
                     // Only probe if service isn't available; running service binds candidate itself.
-                    if(KioskService.instance==null)ServerSocket(draft.port).use{}
-                    if(newPin.isNotEmpty())PinCredential.create(newPin)else null
+                    if(draft.httpEnabled && KioskService.instance==null)ServerSocket(draft.port).use{}
+                    val pinCredential=if(newPin.isNotEmpty())PinCredential.create(newPin)else null
+                    val sealed=if(replaceMqtt)MqttVault.seal(newMqttUser,newMqttPassword)else null
+                    Pair(pinCredential,sealed)
                 }
                 runOnUiThread{
                     savePending=false
                     if(settings!==scroll || leaving)return@runOnUiThread
                     save.isEnabled=true
-                    if(prepared.isFailure){result.text="Port or PIN unavailable. No settings changed.";return@runOnUiThread}
-                    val credential=prepared.getOrNull()
+                    if(prepared.isFailure){result.text="Port, credential encryption or PIN unavailable. No settings changed.";return@runOnUiThread}
+                    val (credential,encryptedMqtt)=prepared.getOrThrow()
                     val error=runCatching{
                         val service=KioskService.instance
-                        if(service!=null)service.saveSettings(draft,credential)
-                        else if(config.save(draft,credential))null else "Could not save settings."
+                        if(service!=null)service.saveSettings(draft,credential,encryptedMqtt)
+                        else if(config.save(draft,credential,encryptedMqtt))null else "Could not save settings."
                     }.getOrElse{"Could not save settings."}
                     if(error!=null){result.text=error;return@runOnUiThread}
-                    pin.text.clear();confirmPin.text.clear()
+                    pin.text.clear();confirmPin.text.clear();mqttUser.text.clear();mqttPassword.text.clear()
                     leaving=false
                     startControl();applyBrightness()
                     if(oldUrl!=target){
@@ -546,7 +578,8 @@ class MainActivity:Activity(){
             "Device Admin (physical off): "+if(dpm.isAdminActive(admin))"Allowed" else "Missing",
             "Lock Task: "+when(lock){ActivityManager.LOCK_TASK_MODE_LOCKED->"Locked";ActivityManager.LOCK_TASK_MODE_PINNED->"Screen pinning only";else->"Not locked"},
             "Battery exemption: "+if(pm.isIgnoringBatteryOptimizations(packageName))"Allowed" else "Missing",
-            "Local API: "+if(KioskService.instance?.isListening==true)"Listening" else "Not listening",
+            "HTTP diagnostics: "+if(KioskService.instance?.isListening==true)"Listening (read-only)" else if(config.httpEnabled)"Not listening" else "Disabled",
+            "MQTT: "+(KioskService.instance?.mqttPhase ?: "Unavailable"),
             "Secure system lock: "+if(getSystemService(KeyguardManager::class.java).isDeviceSecure)"Present — can prevent immediate wake" else "None",
             "Notifications: "+if(getSystemService(NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Disabled",
             "Android WebView: $webPackage",

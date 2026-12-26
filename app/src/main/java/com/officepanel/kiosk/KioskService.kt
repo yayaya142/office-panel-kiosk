@@ -13,6 +13,7 @@ import android.os.*
 import android.view.Display
 import org.json.JSONObject
 import java.time.LocalDateTime
+import java.net.InetAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -43,9 +44,12 @@ class KioskService:Service(),ApiActions {
     private var wakePulse:PowerManager.WakeLock?=null
     private var receiverRegistered=false
     private var networkRegistered=false
+    private var mqttNetwork:Network?=null
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var server:LocalServer?=null
     @Volatile private var port=0
+    private var mqtt:MqttSupervisor?=null
+    val mqttPhase get()=mqtt?.phase ?: "disabled"
     private val serverBackoff=Backoff(2000,60_000)
     private var nextServerAttempt=0L
     private var nextLockAttempt=0L
@@ -59,7 +63,7 @@ class KioskService:Service(),ApiActions {
         @Suppress("DEPRECATION")
         packageManager.getPackageInfo(packageName,0).versionName ?: "unknown"
     }
-    val isListening get()=server?.healthy==true && port==config.port
+    val isListening get()=config.httpEnabled && server?.healthy==true && port==config.port
     val admin by lazy { ComponentName(this,KioskAdmin::class.java) }
     val owner get()=dpm.isDeviceOwnerApp(packageName)
     val locked get()=getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_LOCKED
@@ -83,6 +87,16 @@ class KioskService:Service(),ApiActions {
             // Only accelerate a failed dashboard; a healthy HA WebSocket handles reconnect itself.
             MainActivity.current?.networkAvailable()
             if(!isListening)nextServerAttempt=0L
+            val previous=mqttNetwork
+            mqttNetwork=network
+            if(previous!=null && previous!=network)mqtt?.reconfigure()
+            else mqtt?.networkAvailable()
+        }
+        override fun onLost(network:Network){
+            if(mqttNetwork==network){
+                mqttNetwork=null
+                if(active)mqtt?.reconfigure()
+            }
         }
     }
     private fun observeActual(now:Long){
@@ -104,7 +118,7 @@ class KioskService:Service(),ApiActions {
                 a?.expireWakeRequest()
                 a?.expireSettings()
                 if(config.enabled && config.configured){
-                    if(!isListening && now>=nextServerAttempt)ensureServer()
+                    if(config.httpEnabled && !isListening && now>=nextServerAttempt)ensureServer()
                     if(now>=nextLockAttempt){ensureLocks();nextLockAttempt=now+30_000}
                     if(!gate.commandActive && !gate.testActive && a?.maintenanceActive!=true && policy.shouldSleep(now,!actualOff)){
                         policy.sleepAttempted(now)
@@ -148,14 +162,15 @@ class KioskService:Service(),ApiActions {
         runCatching {connectivity.registerDefaultNetworkCallback(networkCallback,main);networkRegistered=true}
             .onFailure{SafeLog.add("Network callback unavailable")}
         lastActual=actualOn;policy.observed(lastActual,SystemClock.elapsedRealtime())
-        ensureServer()
+        if(config.httpEnabled)ensureServer()
+        startMqtt()
         MainActivity.current?.let{attach(it)}
         main.post(tick)
         SafeLog.add("Control service started")
     }
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int {
         if(!active || !config.enabled || !config.configured){stopSelf();return START_NOT_STICKY}
-        if(!isListening && SystemClock.elapsedRealtime()>=nextServerAttempt)ensureServer()
+        if(config.httpEnabled && !isListening && SystemClock.elapsedRealtime()>=nextServerAttempt)ensureServer()
         if(i==null && owner && config.managed)runCatching{startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
         return START_STICKY
     }
@@ -167,6 +182,7 @@ class KioskService:Service(),ApiActions {
         if(receiverRegistered)runCatching{unregisterReceiver(screenReceiver)}
         if(networkRegistered)runCatching{connectivity.unregisterNetworkCallback(networkCallback)}
         server?.close();server=null
+        mqtt?.close();mqtt=null
         testWorker.shutdownNow();gate.endTest()
         releaseWakePulse()
         runCatching{wifi?.let{if(it.isHeld)it.release()}};wifi=null
@@ -190,7 +206,7 @@ class KioskService:Service(),ApiActions {
             }
         }.onFailure{SafeLog.add("Wi-Fi lock unavailable")}
     }
-    private fun createListener(p:Int)=LocalServer(p,ApiRouter({config.token},this),SafeLog::add,autostart=false)
+    private fun createListener(p:Int)=LocalServer(p,ApiRouter({config.token},this,readOnly=true),SafeLog::add,autostart=false)
     private fun installListener(candidate:LocalServer,newPort:Int){
         candidate.start()
         val previous=server;server=candidate;port=newPort
@@ -198,21 +214,67 @@ class KioskService:Service(),ApiActions {
         SafeLog.add("Local HTTP listener ready")
     }
     private fun ensureServer():Boolean{
+        if(!config.httpEnabled)return false
         if(isListening)return true
         var candidate:LocalServer?=null
         return try{val requested=config.port;candidate=createListener(requested);installListener(candidate,requested);true}
         catch(_:Exception){candidate?.close();nextServerAttempt=SystemClock.elapsedRealtime()+serverBackoff.take();SafeLog.add("HTTP port unavailable; retry scheduled");false}
     }
     /** Called on main only. Bind candidate before changing any saved user setting. */
-    fun saveSettings(draft:SettingsDraft,pin:PinCredential?):String?{
+    fun saveSettings(draft:SettingsDraft,pin:PinCredential?,encryptedMqtt:String?=null):String?{
         if(!active)return "Control service is stopping. Try again."
-        val candidate=try{if(draft.port!=port || !isListening)createListener(draft.port)else null}
+        val oldMqtt=config.mqttSettings
+        val candidate=try{if(draft.httpEnabled && (draft.port!=port || !isListening))createListener(draft.port)else null}
         catch(_:Exception){return "Port unavailable. No settings were changed."}
         return try {
-            if(!config.save(draft,pin)){candidate?.close();return "Could not save settings. Verify previous values and try again."}
-            candidate?.let{installListener(it,draft.port)}
+            if(!config.save(draft,pin,encryptedMqtt)){candidate?.close();return "Could not save settings. Verify previous values and try again."}
+            if(!draft.httpEnabled){server?.close();server=null;port=0}
+            else candidate?.let{installListener(it,draft.port)}
+            if(oldMqtt!=config.mqttSettings || encryptedMqtt!=null)mqtt?.reconfigure()
             null
         }catch(_:Exception){candidate?.close(); "Could not apply settings. Check receiver status."}
+    }
+    private fun startMqtt(){
+        mqtt=MqttSupervisor(
+            topics={MqttTopics(config.mqttId,version)}, enabled={active && config.enabled && config.mqttSettings.enabled},
+            resolve={
+                val settings=config.mqttSettings
+                if(!settings.valid())throw MqttFailure("invalid_configuration")
+                val host=if(settings.host.isBlank()){
+                    val found=HaNsd(this).discover(settings.serviceName)
+                    if(!config.rememberMqttService(found.name,settings))throw MqttFailure("configuration_changed")
+                    found.address.hostAddress ?: throw MqttFailure("ha_resolution_failed")
+                }else {
+                    val manual=settings.host.removePrefix("[").removeSuffix("]")
+                    val addresses=InetAddress.getAllByName(manual)
+                    if(addresses.isEmpty() || addresses.any{!MqttEndpoint.isPrivate(it)})throw MqttFailure("broker_not_private")
+                    // TLS needs the original name for SNI and certificate hostname verification.
+                    if(settings.tls)manual else addresses.first().hostAddress ?: throw MqttFailure("broker_resolution_failed")
+                }
+                val uri=runCatching{MqttEndpoint.uri(settings,host)}.getOrElse{throw MqttFailure("broker_address_unsupported")}
+                val secret=runCatching{config.mqttCredentials()}.getOrElse{throw MqttFailure("credentials_unavailable")}
+                secret.use{BrokerConnection(uri,it.user,it.password.copyOf())}
+            },
+            snapshot={
+                ui{val state=snapshot();state.keys().asSequence().associateWith{k->if(state.isNull(k))"None" else state.optString(k)}}
+            },
+            execute={command->
+                // Replaying an unchanged retained OFF must not erase deliberate temporary local use.
+                val preserve=command.action==MqttAction.SCREEN && command.retained && command.value=="OFF" &&
+                    ui{!config.desired && actualOn && policy.graceSeconds(SystemClock.elapsedRealtime())>0}
+                val response=if(preserve)ApiReply(200,"{}")else when(command.action){
+                    MqttAction.SCREEN->screen(command.value=="ON")
+                    MqttAction.BRIGHTNESS->brightness(command.value.toInt())
+                    MqttAction.RELOAD->reload()
+                }
+                if(response.code in 200..299)MqttOutcome()
+                else {
+                    val error=runCatching{JSONObject(response.body).optString("error","operation_failed")}.getOrDefault("operation_failed")
+                    val safe=if(error.matches(Regex("[a-z_]{1,64}")))error else "operation_failed"
+                    MqttOutcome(safe,safe in listOf("maintenance_active","screen_command_busy","screen_test_active","settings_open"))
+                }
+            }, log=SafeLog::add
+        ).also{it.start()}
     }
     fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
     fun attach(a:MainActivity){a.applyScreenState(actualOn,policy.desiredOn)}
@@ -254,6 +316,7 @@ class KioskService:Service(),ApiActions {
             .put("charging",charging).put("device_owner",owner).put("lock_task_active",locked)
             .put("version",version).put("uptime_seconds",(SystemClock.elapsedRealtime()-started)/1000)
             .put("brightness",config.brightness).put("api_listening",isListening)
+            .put("http_enabled",config.httpEnabled).put("mqtt_state",mqttPhase)
             .put("battery_exempt",pm.isIgnoringBatteryOptimizations(packageName))
             .put("display_state",displayName()).put("dashboard_state",a?.dashboardState ?: "unavailable")
             .put("maintenance_remaining_seconds",a?.maintenanceRemaining ?: 0)

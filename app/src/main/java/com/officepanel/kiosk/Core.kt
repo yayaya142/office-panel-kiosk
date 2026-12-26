@@ -122,14 +122,14 @@ object DailyRefresh {
 }
 
 /** Shared validation for first setup, changes and host tests. */
-data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean)
+data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings())
 object SettingsValidation {
     fun urlOk(url:String)=url.length in 1..2048 && Origin.parse(url)!=null
     fun portOk(port:Int?)=port!=null && port in 1024..65535
     fun refreshOk(time:String)=time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))
     fun pinOk(pin:String)=pin.matches(Regex("[0-9]{4,12}"))
     fun brightnessOk(level:Int?)=level!=null && level in 0..100
-    fun valid(d:SettingsDraft)=urlOk(d.url)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)
+    fun valid(d:SettingsDraft)=urlOk(d.url)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid()
 }
 
 data class ApiRequest(val method:String, val path:String, val headers: Map<String,String>, val body:String)
@@ -141,7 +141,7 @@ interface ApiActions {
     fun reload(): ApiReply
     fun brightness(level:Int): ApiReply
 }
-class ApiRouter(private val token:()->String, private val actions:ApiActions) {
+class ApiRouter(private val token:()->String, private val actions:ApiActions, private val readOnly:Boolean=false) {
     private val levelPattern = Regex("""[ \t\r\n]*\{[ \t\r\n]*"level"[ \t\r\n]*:[ \t\r\n]*(0|[1-9][0-9]{0,2})[ \t\r\n]*}[ \t\r\n]*""")
     fun route(r:ApiRequest):ApiReply {
         val auth = r.headers["authorization"] ?: ""
@@ -150,6 +150,7 @@ class ApiRouter(private val token:()->String, private val actions:ApiActions) {
         val isStatus = r.path == "/api/v1/status"
         if (r.path !in setOf("/api/v1/status","/api/v1/screen/on","/api/v1/screen/off","/api/v1/reload","/api/v1/brightness")) return errorReply(404,"not_found")
         if (r.method != if(isStatus) "GET" else "POST") return errorReply(405,"method_not_allowed")
+        if(readOnly && !isStatus)return errorReply(405,"diagnostics_read_only")
         if (r.path != "/api/v1/brightness" && r.body.isNotEmpty()) return errorReply(400,"unexpected_body")
         return when(r.path) {
             "/api/v1/status" -> actions.status()

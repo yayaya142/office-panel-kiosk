@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-26 — outgoing MQTT control
+- Eclipse Paho Java, bounded MQTT worker, authenticated auto HA NSD/manual private host, optional TLS, encrypted AndroidKeyStore credentials, durable device ID.
+- HA Discovery (one device / 10 entities), actual-screen/error confirmations, retained target commands and telemetry, transient reload, birth/will availability, reconnect with rediscovery and network transitions.
+- HTTP now opt-in read-only diagnostics, including upgrades. HA no longer needs tablet IP. Documented exact MQTT topics and tests using isolated Mosquitto.
+- Physical Samsung / HA runtime tests remain not run.
+
 ## 0.2.1 — 2026-12-26 — API clarification and login detection
 - Add login_required dashboard_state for same-origin top-level HA authorization route; preserve legacy dashboard_loaded semantics, skip automatic daily refresh on login.
 - Confirm brightness disk commit before returning HTTP success; preserve state across normal reboot/update where OS allows.
