@@ -24,11 +24,10 @@ class BootReceiver:BroadcastReceiver(){
         if(intent.action !in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED))return
         val c=Config(context)
         if(c.receiverNeeded){
-            runCatching{context.startForegroundService(Intent(context,KioskService::class.java))}
-            val d=context.getSystemService(DevicePolicyManager::class.java)
-            if(c.controlActive && d.isDeviceOwnerApp(context.packageName) && c.managed)runCatching{
-                context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            SafeLog.initialize(context)
+            SafeLog.add("Boot/package replacement: receiver start requested; paused=${c.paused}")
+            runCatching{context.startForegroundService(Intent(context,KioskService::class.java).setAction(KioskService.RESTORE_AFTER_BOOT))}
+                .onFailure{SafeLog.add("Boot receiver start blocked by Android")}
         }
     }
 }
@@ -42,6 +41,8 @@ class KioskService:Service(),ApiActions {
     private var syncedGeneration=-1L
     private lateinit var modeObserver:ModeObserver
     private var modePending=false
+    private var bootRestorePending=false
+    private var bootUnlockAttempted=false
     private val wakeRestore=WakeRestore()
     private var modeError="none"
     private var modeVerifyUntil=0L
@@ -135,7 +136,7 @@ class KioskService:Service(),ApiActions {
         if(actual!=lastActual){
             policy.observed(actual,now,userWake=actual)
             lastActual=actual
-            if(actual)releaseWakePulse()
+            if(actual){releaseWakePulse();if(!config.desired)bootRestorePending=false}
             if(config.controlActive){
                 requestModeRestore()
                 SafeLog.add("Display ${if(actual)"ON" else "OFF"}; desired=${policy.desiredOn}; hold=$screenHoldActive; kiosk restore armed")
@@ -151,6 +152,7 @@ class KioskService:Service(),ApiActions {
                 observeActual(now)
                 if(config.mqttSettings.enabled)powerSync.tick(now)
                 updateMode(now)
+                updateBootUnlock()
                 updateDisplayHold(now)
                 val a=MainActivity.current
                 a?.expireWakeRequest()
@@ -207,7 +209,16 @@ class KioskService:Service(),ApiActions {
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int {
         if(!active || !config.receiverNeeded){stopSelf();return START_NOT_STICKY}
         if(config.httpEnabled && !isListening && SystemClock.elapsedRealtime()>=nextServerAttempt)ensureServer()
-        if(i==null && config.controlActive && owner && config.managed)runCatching{startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+        if(i?.action==RESTORE_AFTER_BOOT || i==null){
+            if(config.controlActive && config.configured){
+                bootRestorePending=true;bootUnlockAttempted=false
+                if(config.desired)requestModeRestore()
+                else {modePending=false;wakeRestore.cancel()}
+                SafeLog.add("Automatic kiosk restore armed; target_on=${config.desired}; mqtt=${config.mqttSettings.enabled}")
+                if(shouldRestoreAfterBoot(config.controlActive,config.configured,config.desired,actualOn,config.mqttSettings.enabled))
+                    runCatching{testWorker.execute{runCatching{screen(true)}}}
+            }
+        }
         return START_STICKY
     }
     override fun onBind(intent:Intent?)=null
@@ -288,7 +299,7 @@ class KioskService:Service(),ApiActions {
                 ui{val state=snapshot();state.keys().asSequence().associateWith{k->if(state.isNull(k))"None" else state.optString(k)}}
             },
             execute={command->
-                val response=if(command.action!=MqttAction.EXIT && !config.controlActive)errorReply(409,"kiosk_paused") else when(command.action){
+                val response=if(!allowedWhilePaused(command.action) && !config.controlActive)errorReply(409,"kiosk_paused") else when(command.action){
                     MqttAction.EXIT->ui{
                         if(!config.setPaused(true))errorReply(503,"persistence_failed")
                         else{
@@ -298,6 +309,18 @@ class KioskService:Service(),ApiActions {
                             if(exited)ApiReply(200,"{}") else errorReply(409,"lock_task_exit_not_confirmed")
                         }
                     }
+                    MqttAction.ENTER->ui{
+                        if(!config.enabled || !config.configured)errorReply(409,"control_disabled")
+                        else if(gate.testActive || gate.commandActive || MainActivity.current?.maintenanceActive==true)errorReply(409,"maintenance_active")
+                        else if(!config.setPaused(false))errorReply(503,"persistence_failed")
+                        else{
+                            MainActivity.current?.remoteEnterKiosk()
+                            onLocalResume()
+                            SafeLog.add("MQTT enter kiosk: resumed; reconciling targets")
+                            ApiReply(202,"{}")
+                        }
+                    }
+                    MqttAction.ADAPTIVE->adaptiveBrightness(command.value=="ON")
                     MqttAction.SCREEN->{
                         val accepted=ui{
                             if(!config.controlActive || syncedGeneration!=powerSync.generation)false
@@ -322,7 +345,7 @@ class KioskService:Service(),ApiActions {
                 if(!powerSync.synchronized(epoch,fresh))throw MqttFailure("sync_superseded")
                 syncedGeneration=epoch
                 policy.command(config.desired)
-                if(!config.controlActive)commands.filter{it.action==MqttAction.EXIT} else reconcileTargets(commands,!powerSync.blocked,config.desired,config.desiredMode,config.brightness).filter{!config.autoBrightness || it.action!=MqttAction.BRIGHTNESS}
+                if(!config.controlActive)commands.filter{allowedWhilePaused(it.action)} else reconcileTargets(commands,!powerSync.blocked || config.desired,config.desired,config.desiredMode,config.brightness,config.autoBrightness)
             }}
         ).also{it.start()}
     }
@@ -367,25 +390,26 @@ class KioskService:Service(),ApiActions {
         }catch(_:Exception){wakeSurfaceUntil=0;SafeLog.add("Wake activity launch failed");false}
     }
     @Suppress("DEPRECATION")
+    private fun legacyWakePulse():Boolean=try{
+        releaseWakePulse()
+        wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
+            .apply{setReferenceCounted(false);acquire(5500L)}
+        SafeLog.add("Wake requested: legacy wake pulse; api=${Build.VERSION.SDK_INT}")
+        true
+    }catch(_:Exception){releaseWakePulse();SafeLog.add("Legacy wake pulse failed");false}
     private fun wake(test:Boolean=false):Boolean{
         if(!config.controlActive && !(test && gate.testActive))return false
         releaseWakePulse();wakeSurfaceUntil=0
-        if(Build.VERSION.SDK_INT>32)return launchWakeSurface(test)
-        // Prefer the existing wake pulse on older devices, but a successful acquire is not a confirmed wake.
-        return try{
-            wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
-                .apply{setReferenceCounted(false);acquire(5500L)}
-            SafeLog.add("Wake requested: legacy wake pulse; api=${Build.VERSION.SDK_INT}")
-            true
-        }catch(_:Exception){
-            releaseWakePulse()
-            SafeLog.add("Legacy wake pulse failed; trying wake activity")
-            launchWakeSurface(test)
-        }
+        val activity=launchWakeSurface(test)
+        if(Build.VERSION.SDK_INT>32)return activity
+        // On older Samsung devices the service-only pulse is unreliable. Start the blank
+        // Activity first when permitted, then also request the platform wake lock.
+        val pulse=legacyWakePulse()
+        return activity || pulse
     }
 
     fun onLocalPause(){
-        releaseWakePulse();releaseDisplayHold();wakePendingUntil=0;wakeSurfaceUntil=0;modePending=false;modeVerifyUntil=0;wakeRestore.cancel()
+        releaseWakePulse();releaseDisplayHold();bootRestorePending=false;wakePendingUntil=0;wakeSurfaceUntil=0;modePending=false;modeVerifyUntil=0;wakeRestore.cancel()
         if(!config.receiverNeeded)stopSelf()
     }
     fun onLocalResume(){
@@ -394,6 +418,17 @@ class KioskService:Service(),ApiActions {
         if(Settings.System.canWrite(this))brightnessError=DeviceBrightness.applyMode(this,config.autoBrightness,config.brightness) ?: "none"
     }
     fun requestModeRestore(){if(config.controlActive){modePending=true;wakeRestore.request()}}
+    private fun updateBootUnlock(){
+        if(!bootRestorePending || bootUnlockAttempted)return
+        val keyguard=getSystemService(KeyguardManager::class.java)
+        if(shouldDismissBootKeyguard(config.controlActive,config.desired,actualOn,keyguard.isKeyguardLocked,keyguard.isDeviceSecure,
+                !config.mqttSettings.enabled || syncedGeneration==powerSync.generation,
+                MainActivity.current?.maintenanceActive==true || gate.testActive || gate.commandActive)){
+            bootUnlockAttempted=true
+            SafeLog.add("Boot restore: requesting non-secure keyguard dismissal")
+            launchWakeSurface(false)
+        }
+    }
     private fun observeMode():ModeObservation=modeObserver.observe(actualOn,config.photoPackage)
     private fun launchMode():String?{
         if(!config.controlActive)return "control_disabled"
@@ -413,9 +448,9 @@ class KioskService:Service(),ApiActions {
     }
     private fun updateMode(now:Long){
         lastMode=observeMode()
-        if(!config.controlActive){wakeRestore.cancel();modePending=false;modeVerifyUntil=0;return}
+        if(!config.controlActive || (bootRestorePending && !config.desired)){wakeRestore.cancel();modePending=false;modeVerifyUntil=0;return}
         if(lastMode.mode==config.desiredMode.wire){
-            modeError="none";modeVerifyUntil=0;modePending=false;wakeRestore.cancel()
+            modeError="none";modeVerifyUntil=0;modePending=false;wakeRestore.cancel();bootRestorePending=false
             return
         }
         if(modeVerifyUntil!=0L && now>=modeVerifyUntil){
@@ -489,6 +524,7 @@ class KioskService:Service(),ApiActions {
             .put("mode_error",modeError).put("mode_reason",observedMode.reason)
             .put("power_error",powerSync.error)
             .put("api_listening",isListening)
+            .put("auto_brightness_actual",if(Settings.System.canWrite(this))DeviceBrightness.isAuto(this) else JSONObject.NULL)
             .put("kiosk_paused",config.paused).put("auto_brightness",config.autoBrightness).put("http_enabled",config.httpEnabled).put("mqtt_state",mqttPhase)
             .put("battery_exempt",pm.isIgnoringBatteryOptimizations(packageName))
             .put("display_state",displayName()).put("dashboard_state",if(!config.dashboardConfigured)"not_configured" else a?.dashboardState ?: "unavailable")
@@ -516,11 +552,20 @@ class KioskService:Service(),ApiActions {
                 if(!config.controlActive && !(test && gate.testActive))return@ui "control_disabled"
                 if(!test && !config.persistDesired(on))return@ui "persistence_failed"
                 observeActual(SystemClock.elapsedRealtime())
-                if(!test)policy.command(on)
+                if(!test){policy.command(on);if(on){bootRestorePending=false;requestModeRestore()}}
                 if(!on){releaseDisplayHold();wakeSurfaceUntil=0;releaseWakePulse()}
                 if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
-                if(confirmed(on))return@ui ""
+                if(confirmed(on)){
+                    if(on && !test){
+                        val keyguard=getSystemService(KeyguardManager::class.java)
+                        if(keyguard.isKeyguardLocked && !keyguard.isDeviceSecure){
+                            SafeLog.add("Display already on; requesting non-secure keyguard dismissal")
+                            launchWakeSurface(false)
+                        }
+                    }
+                    return@ui ""
+                }
                 if(on){if(wake(test))"" else "wake_failed"}
                 else {
                     policy.sleepAttempted(SystemClock.elapsedRealtime())
@@ -535,10 +580,11 @@ class KioskService:Service(),ApiActions {
                 if(!fallbackTried && shouldTryWakeFallback(Build.VERSION.SDK_INT,on,begin,SystemClock.elapsedRealtime())){
                     fallbackTried=true
                     ui {
-                        if(!actualOn && wakeSurfaceUntil==0L && gate.commandActive &&
+                        if(!actualOn && gate.commandActive &&
                             (if(test)gate.testActive else config.controlActive && config.desired && MainActivity.current?.maintenanceActive!=true)){
-                            SafeLog.add("Legacy wake not confirmed; trying wake activity")
-                            launchWakeSurface(test)
+                            SafeLog.add("Wake not confirmed; retrying legacy wake pulse")
+                            legacyWakePulse()
+                            if(wakeSurfaceUntil==0L)launchWakeSurface(test)
                         }
                     }
                 }
@@ -580,6 +626,15 @@ class KioskService:Service(),ApiActions {
         SafeLog.add("Dashboard reload requested")
         ApiReply(202,JSONObject().put("accepted",true).toString())
     }
+    private fun adaptiveBrightness(on:Boolean):ApiReply=ui{
+        conflict(true)?.let{return@ui errorReply(409,it)}
+        if(!config.persistAutoBrightness(on))return@ui errorReply(503,"persistence_failed")
+        brightnessError=DeviceBrightness.applyMode(this,on,config.brightness) ?: "none"
+        MainActivity.current?.applyBrightness()
+        SafeLog.add("Adaptive brightness: requested=$on; actual=${DeviceBrightness.isAuto(this)}; result=$brightnessError")
+        if(brightnessError!="none")return@ui errorReply(409,brightnessError)
+        ApiReply(200,JSONObject().put("auto_brightness",DeviceBrightness.isAuto(this)).toString())
+    }
     override fun brightness(level:Int):ApiReply=ui{
         conflict(true)?.let{return@ui errorReply(409,it)}
         if(config.autoBrightness)return@ui errorReply(409,"adaptive_brightness_enabled")
@@ -589,5 +644,5 @@ class KioskService:Service(),ApiActions {
         if(brightnessError!="none")return@ui errorReply(409,brightnessError)
         ApiReply(200,JSONObject().put("brightness",DeviceBrightness.read(this)).toString())
     }
-    companion object{@Volatile var instance:KioskService?=null;private set}
+    companion object{const val RESTORE_AFTER_BOOT="com.officepanel.kiosk.RESTORE_AFTER_BOOT";@Volatile var instance:KioskService?=null;private set}
 }

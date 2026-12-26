@@ -71,7 +71,7 @@ class MqttLink(private val topics:MqttTopics,private val broker:BrokerConnection
         }
         client.connect(options)
         log("MQTT broker login accepted; subscribing to control topics")
-        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1,1,1,0))
+        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1,1,1,0,0,1))
         log("MQTT subscriptions accepted; waiting for retained synchronization")
         // Mosquitto queues retained subscription replay before a later self-published marker.
         // A unique non-retained marker proves our callback has drained preceding messages.
@@ -159,7 +159,7 @@ class MqttSupervisor(
                 // Merge persisted fallback only after retained replay. Screen OFF first, then
                 // mode/brightness, screen ON last, so mode never wakes the display by itself.
                 fun process(commands:List<MqttCommand>){
-                    for(c in commands.sortedBy{if(it.action==MqttAction.EXIT)0 else 1}){
+                    for(c in prioritizeCommands(commands)){
                         if(!active(epoch) || !session.connected)break
                         val outcome=runCatching{execute(c)}.getOrElse{MqttOutcome("operation_failed")}
                         val action=c.action.name.lowercase(java.util.Locale.ROOT)

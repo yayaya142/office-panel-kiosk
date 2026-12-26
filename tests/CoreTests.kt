@@ -299,7 +299,7 @@ fun main(){
         exitInbox.receive(t.exitSet,"PRESS".toByteArray(),false)
         val exit=exitInbox.take().single();exitInbox.retry(exit);check(exitInbox.take().isEmpty())
         check(reconcileTargets(listOf(exit),true,false,DisplayMode.PANEL,70).first()==exit)
-        val d=t.discoveries();check(d.size==14 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
+        val d=t.discoveries();check(d.size==16 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
         val sw=d.first{it.topic.contains("/switch/")};check(sw.payload.contains(""""optimistic":false""") && sw.payload.contains(""""retain":true""") && sw.payload.contains(t.screenSet))
         val reload=d.first{it.topic.contains("/button/")};check(reload.payload.contains(""""retain":false""") && reload.payload.contains(""""qos":0"""))
         val state=t.state(mapOf("screen_on" to "true","desired_on" to "false","display_state" to "on","brightness" to "42"),"lock_failed").associate{it.topic to it.payload}
@@ -371,6 +371,42 @@ fun main(){
         for(api in listOf(28,30,32,33,36)) for(on in listOf(false,true))
             for(elapsed in listOf(0L,1199,1200,3000,4999,5000,6000))
                 check(shouldTryWakeFallback(api,on,1000,1000+elapsed)==(api<=32 && on && elapsed in 1200 until 5000))
+    }
+    checkCase("HA adaptive brightness discovery, actual vs desired, retained validation and manual target ordering"){
+        val t=MqttTopics("a".repeat(32),"0.8.0")
+        check(t.command(t.adaptiveSet,"ON",true)?.action==MqttAction.ADAPTIVE)
+        check(t.command(t.adaptiveSet,"OFF",false)?.value=="OFF")
+        check(t.command(t.adaptiveSet,"true",true)==null)
+        val state=t.state(mapOf("auto_brightness" to "true","auto_brightness_actual" to "false"),"none").associate{it.topic to it.payload}
+        check(state[t.root+"/brightness/auto/state"]=="OFF" && state[t.root+"/brightness/auto/desired"]=="ON")
+        val br=MqttCommand(MqttAction.BRIGHTNESS,"40",true)
+        val auto=MqttCommand(MqttAction.ADAPTIVE,"ON",true)
+        val manual=auto.copy(value="OFF")
+        check(reconcileTargets(listOf(br,auto),true,true,DisplayMode.PANEL,70,false).none{it.action==MqttAction.BRIGHTNESS})
+        val restored=reconcileTargets(listOf(br,manual),true,true,DisplayMode.PANEL,70,true)
+        check(restored.indexOf(manual)<restored.indexOf(br))
+        check(prioritizeCommands(listOf(br,manual))==listOf(manual,br))
+    }
+    checkCase("Enter kiosk is nonretained and never retried; Exit wins simultaneous commands"){
+        val t=MqttTopics("b".repeat(32),"0.8.0");val inbox=MqttInbox(t)
+        check(t.command(t.enterSet,"PRESS",true)==null)
+        inbox.receive(t.enterSet,"PRESS".toByteArray(),true);check(inbox.take().isEmpty())
+        inbox.receive(t.enterSet,"PRESS".toByteArray(),false)
+        val enter=inbox.take().single();check(enter.action==MqttAction.ENTER && allowedWhilePaused(enter.action))
+        inbox.retry(enter);check(inbox.take().isEmpty())
+        val exit=MqttCommand(MqttAction.EXIT,"PRESS",false)
+        check(prioritizeCommands(listOf(enter,exit))==listOf(exit))
+        check(!allowedWhilePaused(MqttAction.SCREEN) && !allowedWhilePaused(MqttAction.ADAPTIVE))
+    }
+    checkCase("boot restore never wakes from paused, unconfigured, HA OFF, already on or unsynced MQTT"){
+        for(active in listOf(false,true))for(configured in listOf(false,true))for(on in listOf(false,true))
+            for(actual in listOf(false,true))for(mqtt in listOf(false,true))
+                check(shouldRestoreAfterBoot(active,configured,on,actual,mqtt)==(active && configured && on && !actual && !mqtt))
+    }
+    checkCase("boot nonsecure keyguard dismissal is gated by active ON, unlock security, synchronization and idle"){
+        for(active in listOf(false,true))for(on in listOf(false,true))for(actual in listOf(false,true))
+        for(locked in listOf(false,true))for(secure in listOf(false,true))for(synced in listOf(false,true))for(busy in listOf(false,true))
+            check(shouldDismissBootKeyguard(active,on,actual,locked,secure,synced,busy)==(active && on && actual && locked && !secure && synced && !busy))
     }
     println("$count test groups passed")
 }

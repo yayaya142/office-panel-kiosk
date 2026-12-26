@@ -572,6 +572,13 @@ class MainActivity:Activity(){
         if(config.controlActive){startControl();ensureLock();KioskService.instance?.onLocalResume()}
         immersive()
     }
+    /** Remote Enter changes the persisted pause in service; no launcher countdown. */
+    fun remoteEnterKiosk(){
+        leaving=false;clearStartupOffer()
+        applyBrightness();applyScreenState(pm.isInteractive,config.desired)
+        immersive()
+        if(isInForeground && !settingsOpen)ensureLock()
+    }
     /** Authenticated MQTT exit: never request local PIN or re-enter kiosk after a pending countdown. */
     fun remoteExitKiosk():Boolean{
         leaving=true

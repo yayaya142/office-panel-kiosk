@@ -1,11 +1,11 @@
-# Testing — 0.7.3 — 2026-12-26
+# Testing — 0.8.0 — 2026-12-26
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
 |---|---|---|
 | Kotlin compile, APK assemble/sign/verify, same signer as 0.3.0 | Linux, Android SDK 36 | PASS (build/static; not install) |
-| Core automated tests (44 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
-| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (11 groups, including mock pause and exit with real broker) |
+| Core automated tests (48 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
+| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (12 groups, including mock pause and exit with real broker) |
 | API30 emulator 1280x800 | Prior environment unable to boot (no /dev/kvm) | NOT TESTED; no emulated Android behavior verified |
 | Actual HA integration, TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, foreground launch/UsageEvents, brightness, physical screen | Android/HA | NOT TESTED |
 | All real tablet checks below | SM-T290 | NOT TESTED (no timings) |
@@ -13,6 +13,11 @@ Validation candidate. Maintainer did not access a physical tablet, HA instance, 
 Core tests are not Android screen transitions; MQTT test exercises real transport and broker with synthetic credentials/adapter, not real Wi-Fi or HA. Changed endpoint = 127.0.0.1 -> 127.0.0.2, not DHCP/mDNS. Boot, charger broadcast, Doze and Samsung process survival remain unproven. No claims of 8h or 24h reliability.
 
 Reproduce: `./scripts/test-core.sh` and `./scripts/test-mqtt.sh` (local Mosquitto and synthetic credentials). Build as README. Legacy HTTP acceptance helper was for older HTTP control and should not be used; optional HTTP is now read-only. First run disposable API30 with fake HA, test Android permissions and update from 0.3.0 then signed rollback; do not provision owner. Manual test on real tablet follows only with user approval.
+
+## 0.8.0 HA controls, boot, older wake
+- Host tests: adaptive switch actual/desired, strict payload, retained ordering, nonretained/replay-safe Enter, simultaneous Exit priority, boot policy and non-secure keyguard gate; live Mosquitto fixture covers Enter and adaptive state with manual brightness blocked while adaptive. No physical implementation proof.
+- Physical required: on both devices verify HA switches, Enter/Exit while paused, active vs paused reboot, HA OFF not forced ON, at least 10 wake cycles, held screen over old timeout, API30/33 background launch and keyguard, update with HA login preserved. Export new logs after any failure.
+- Prior OPK-001–012: existing code and regression coverage reviewed; physical PIN/UI/Android permission/HA login/MQTT/updates/Photos and dashboard acceptance still open. No emulator acceleration available in current environment.
 
 ## 0.7.3 older tablet wake and timeout
 - Field evidence: SM-T290 Android 11 on 0.7.0 confirmed two ON and three failed ON commands after successful OFF commands; MQTT online and all permissions granted at export. Local pause blocks HA actuation by design. Timeout during active ON has not been established in the log.

@@ -42,4 +42,8 @@ PASS mode and screen targets independent; reconciliation never replays stale OFF
 PASS MQTT mode grammar and unknown state separate from desired
 PASS display hold requires active confirmed ON; releases on OFF, pause, maintenance, test, app switch
 PASS legacy wake fallback only for ON within bounded confirmation window
-44 test groups passed
+PASS HA adaptive brightness discovery, actual vs desired, retained validation and manual target ordering
+PASS Enter kiosk is nonretained and never retried; Exit wins simultaneous commands
+PASS boot restore never wakes from paused, unconfigured, HA OFF, already on or unsynced MQTT
+PASS boot nonsecure keyguard dismissal is gated by active ON, unlock security, synchronization and idle
+48 test groups passed

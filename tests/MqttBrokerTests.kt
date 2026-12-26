@@ -66,7 +66,7 @@ fun main(args:Array<String>){
     val endpoint=AtomicReference("tcp://127.0.0.1:$port")
     val actual=AtomicBoolean(false);val desired=AtomicBoolean(false);val bright=AtomicInteger(70)
     val reloads=AtomicInteger();val fail=AtomicBoolean(false);val calls=AtomicInteger();val resolves=AtomicInteger()
-    val enabled=AtomicBoolean(true);val paused=AtomicBoolean(false);val exits=AtomicInteger()
+    val enabled=AtomicBoolean(true);val paused=AtomicBoolean(false);val exits=AtomicInteger();val enters=AtomicInteger();val adaptive=AtomicBoolean(false)
     val mode=AtomicReference("Panel")
     val replay=AtomicReference<List<MqttCommand>>(emptyList())
     fun worker()=MqttSupervisor({topics},{enabled.get()},{
@@ -74,17 +74,19 @@ fun main(args:Array<String>){
     },{
         mapOf("screen_on" to actual.get().toString(),"desired_on" to desired.get().toString(),
             "display_state" to if(actual.get())"on" else "off","brightness" to bright.get().toString(),
-            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to "75","charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString())
+            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to "75","charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString(),"auto_brightness" to adaptive.get().toString(),"auto_brightness_actual" to adaptive.get().toString())
     },{cmd->
         calls.incrementAndGet()
-        if(paused.get() && cmd.action!=MqttAction.EXIT)MqttOutcome("kiosk_paused") else when(cmd.action){
+        if(paused.get() && !allowedWhilePaused(cmd.action))MqttOutcome("kiosk_paused") else when(cmd.action){
             MqttAction.SCREEN->{desired.set(cmd.value=="ON");if(fail.get())MqttOutcome("wake_failed")else{actual.set(desired.get());MqttOutcome()}}
-            MqttAction.BRIGHTNESS->{bright.set(cmd.value.toInt());MqttOutcome()}
+            MqttAction.BRIGHTNESS->{if(adaptive.get())MqttOutcome("adaptive_brightness_enabled")else{bright.set(cmd.value.toInt());MqttOutcome()}}
+            MqttAction.ADAPTIVE->{adaptive.set(cmd.value=="ON");MqttOutcome()}
+            MqttAction.ENTER->{paused.set(false);enters.incrementAndGet();MqttOutcome()}
             MqttAction.RELOAD->{reloads.incrementAndGet();MqttOutcome()}
             MqttAction.MODE->{mode.set(cmd.value);MqttOutcome()}
             MqttAction.EXIT->{paused.set(true);exits.incrementAndGet();MqttOutcome()}
         }
-    },{},afterSync={_,commands->replay.set(commands);if(paused.get())commands.filter{it.action==MqttAction.EXIT}else commands})
+    },{},afterSync={_,commands->replay.set(commands);if(paused.get())commands.filter{allowedWhilePaused(it.action)}else commands})
     var supervisor:MqttSupervisor?=null
     try{
         Fixture(dir,port).use{broker->
@@ -94,7 +96,7 @@ fun main(args:Array<String>){
             finally{runCatching{unauth.close(true)}}
             println("PASS Mosquitto refuses wrong credentials")
             Observer(endpoint.get()).use{ha->
-                ha.send(topics.screenSet,"ON");ha.send(topics.modeSet,"Photos");ha.send(topics.brightSet,"37");ha.send(topics.reloadSet,"PRESS",true);ha.send(topics.exitSet,"PRESS",true)
+                ha.send(topics.screenSet,"ON");ha.send(topics.modeSet,"Photos");ha.send(topics.brightSet,"37");ha.send(topics.reloadSet,"PRESS",true);ha.send(topics.exitSet,"PRESS",true);ha.send(topics.enterSet,"PRESS",true)
                 supervisor=worker().also{it.start()}
                 await("retained commands and discovery"){ha.get("screen/state")=="ON" && ha.get("brightness/state")=="37" &&
                     ha.value(topics.availability)=="online" && topics.discoveries().all{ha.value(it.topic)==it.payload}}
@@ -105,7 +107,7 @@ fun main(args:Array<String>){
                 check(ha.count(topics.availability)==probeCount && ha.value(topics.availability)=="online")
                 check(calls.get()==commandCount && supervisor?.phase=="online")
                 println("PASS isolated MQTT login probe: valid/invalid credentials, live receiver unaffected")
-                check(reloads.get()==0 && exits.get()==0)
+                check(reloads.get()==0 && exits.get()==0 && enters.get()==0)
                 check(replay.get().any{it.action==MqttAction.MODE && it.value=="Photos" && it.retained})
                 check(replay.get().any{it.action==MqttAction.SCREEN && it.value=="ON" && it.retained})
                 await("retained mode"){ha.get("mode/state")=="Photos"}
@@ -139,9 +141,14 @@ fun main(args:Array<String>){
                 supervisor!!.reconfigure()
                 await("paused reconnect"){resolves.get()>resumeResolves && supervisor!!.phase=="online" && ha.value(topics.availability)=="online"}
                 check(exits.get()==1 && paused.get())
-                paused.set(false);ha.send(topics.screenSet,"ON")
+                ha.send(topics.enterSet,"PRESS",false,0);await("remote enter"){ha.get("kiosk/paused")=="OFF" && enters.get()==1};ha.send(topics.screenSet,"ON")
                 await("resume"){ha.get("kiosk/paused")=="OFF" && ha.get("error/state")=="none"}
-                println("PASS remote exit and paused telemetry across reconnect (mock device, real broker); retained exit not replayed")
+                println("PASS remote exit/enter and paused telemetry across reconnect (mock device, real broker); retained buttons not replayed")
+                ha.send(topics.adaptiveSet,"ON");await("adaptive on"){ha.get("brightness/auto/state")=="ON"}
+                ha.send(topics.brightSet,"50");await("manual blocked"){ha.get("error/state")=="brightness:adaptive_brightness_enabled"}
+                ha.send(topics.adaptiveSet,"OFF");await("adaptive off"){ha.get("brightness/auto/state")=="OFF"}
+                ha.send(topics.brightSet,"50");await("manual restored"){ha.get("brightness/state")=="50" && ha.get("error/state")=="none"}
+                println("PASS adaptive switch actual state and manual brightness guard (mock device, real broker)")
                 val discovery=topics.discoveries().first().topic;val count=ha.count(discovery)
                 ha.send(topics.birth,"online",false)
                 await("birth discovery"){ha.count(discovery)>count}
@@ -175,5 +182,5 @@ fun main(args:Array<String>){
             supervisor!!.close();await("stop"){supervisor!!.phase=="disabled"}
         }
     }finally{supervisor?.close();dir.deleteRecursively()}
-    println("11 live Mosquitto groups passed (host-only, no Android/HA)")
+    println("12 live Mosquitto groups passed (host-only, no Android/HA)")
 }

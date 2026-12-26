@@ -1,4 +1,4 @@
-# MQTT contract — 0.7.3
+# MQTT contract — 0.8.0
 
 MQTT is the remote control plane. HA owns all schedules, presence, alarm, guests and charger automation. This app does not change HA. Use an existing private Mosquitto broker. No tablet IP is needed. Leave broker host blank for Android NSD discovery of `_home-assistant._tcp`, which remembers a unique HA service name; specify a private hostname/IP manually when needed. TLS requires a manual hostname and a trusted certificate (no bypass). Port defaults to 1883; plaintext includes credentials on the wire. Do not expose broker/diagnostics to the internet. Use dedicated credentials per tablet and a trusted LAN. Credentials are entered in local settings (PIN if enabled), encrypted with AndroidKeyStore; password field is blank on subsequent opens, never revealed in logs/settings.
 
@@ -15,6 +15,8 @@ Let `R = office_panel/<32 lowercase hexadecimal ID>`. Discovery unique ID is `of
 |---|---|---|---|
 | R/mode/set | Panel or Photos | yes | 1 |
 | R/screen/set | ON or OFF | yes | 1 |
+| R/brightness/auto/set | ON/OFF | yes | 1 |
+| R/kiosk/enter | PRESS | no | 0 |
 | R/brightness/set | integer 0–100 (also decimal with all-zero fractional part, e.g. 50.0) | yes | 1 |
 | R/kiosk/exit | PRESS | **no** | 0 (Discovery); 1 also accepted |
 | R/reload/set | PRESS | **no** | 0 (Discovery); 1 also accepted |
@@ -37,6 +39,8 @@ All below published retained QoS 1 on connect, HA birth, changes, and ~60-second
 | R/screen/state | ON / OFF / None (interactive + physical display state; ambiguous incl. Doze = None) |
 | R/screen/desired | ON / OFF (stored target) |
 | R/display/state | on / off / doze / other (Android display observation) |
+| R/brightness/auto/state | ON/OFF (actual; None if unavailable) |
+| R/brightness/auto/desired | ON/OFF (saved) |
 | R/brightness/state | 0–100 integer read back from Android manual global setting; None if not verifiable (permission/adaptive brightness/error) |
 | R/battery/state | integer percent 0–100 / None |
 | R/charging/state | ON / OFF (external power attached, not charge current) |
@@ -55,6 +59,8 @@ Exact path: `homeassistant/<component>/office_panel_<ID>/<key>/config`. All conf
 | sensor | actual_mode | Actual mode | mode/state | — |
 | switch | screen | Screen | screen/state | screen/set |
 | number | brightness | Brightness (%) | brightness/state | brightness/set |
+| switch | auto_brightness | Automatic brightness | brightness/auto/state | brightness/auto/set |
+| button | enter | Enter kiosk | — | kiosk/enter |
 | button | exit | Exit kiosk | — | kiosk/exit |
 | binary_sensor | kiosk_paused | Kiosk paused | kiosk/paused | — |
 | button | reload | Reload dashboard | — | reload/set |
@@ -69,7 +75,7 @@ Exact path: `homeassistant/<component>/office_panel_<ID>/<key>/config`. All conf
 Names and unique IDs are generated; HA entity IDs depend on registry and prior user names. Select/switch/number are not optimistic. Existing twelve discovery unique IDs preserved, two new entities. Availability is integrated into each entity, not a separate sensor. Rediscovery on HA birth `online`. No HA automations are installed by the app.
 
 ## Synchronization and power
-On reconnect subscribe to command topics, birth and own sync topic. Publish fresh random marker on own sync topic and wait up to six seconds for its non-retained echo before consuming replayed targets (tested on local Mosquitto; MQTT itself has no universal end-of-retained signal). The broker account needs read AND write on R/sync. On replay, retained command wins over persisted target; missing retained mode/brightness fall back to saved target. For normal reconnect missing retained screen may fall back to saved target, except power guard below. Apply OFF before mode/brightness and ON after, to avoid a mode request waking a dark display. Later commands process independently. OFF uses Device Admin lockNow; ON physical wake on API 28–32 or short-lived blank wake activity on API 33+ (background launch permission may be required); verify physical result up to 5s, then report actual and error. ON does not directly select Panel. Changes to mode when off/locked save the target and defer launch until interactive and unlocked (unknown + reason), preserving screen independence. When interactive, start target Activity and verify up to 4s; may fail if background launch blocked. An already confirmed target is not relaunched. HA can retry mode after error; no household policy.
+On reconnect subscribe to command topics, birth and own sync topic. Publish fresh random marker on own sync topic and wait up to six seconds for its non-retained echo before consuming replayed targets (tested on local Mosquitto; MQTT itself has no universal end-of-retained signal). The broker account needs read AND write on R/sync. On replay, retained command wins over persisted target; missing retained mode/brightness fall back to saved target. For normal reconnect missing retained screen may fall back to saved target, except power guard below. Apply OFF before mode/brightness and ON after, to avoid a mode request waking a dark display. Later commands process independently. OFF uses Device Admin lockNow; ON requests blank wake activity and legacy pulse on API 28–32, blank wake Activity on API 33+ (background launch permission may be required); verify physical result up to 5s, then report actual and error. ON does not directly select Panel. Changes to mode when off/locked save the target and defer launch until interactive and unlocked (unknown + reason), preserving screen independence. When interactive, start target Activity and verify up to 4s; may fail if background launch blocked. An already confirmed target is not relaunched. HA can retry mode after error; no household policy.
 
 On charger connection force new MQTT session and generation; reject old sync/old OFF. Block automatic OFF and wait up to 60 seconds for current screen command. Never use saved OFF on this guarded reconnect, including startup while plugged in. If no correct screen command comes, keep guard blocked; no app-initiated OFF; report power:retained_screen_missing or power:mqtt_sync_timeout once connected. A fresh valid screen command releases guard, even after timeout; timeout error remains visible for that power cycle. Android or external app can still time out/power off itself, and if screen never woke this logic does not force a wake. Charge toggling is HA policy; no app timer performs it. Keep screen awake in Fotoo's own settings, and configure no secure keyguard only if acceptable. No 120-second manual grace/automatic OFF in Photos or unknown mode. In verified Panel only, legacy automatic sleep after locally observed manual interaction (120 seconds), power wake (15 seconds) is gated by desired OFF and synchronization. External-app touch is not monitored. The app no longer has daily reload schedule.
 
@@ -90,8 +96,10 @@ Example HA actions in YAML (replace placeholder entity IDs):
 Mode alone doesn't turn the screen on; command ON explicitly when needed. To observe result subscribe to actual mode, screen and error, with availability. For retained replay tests use isolated broker (see TESTING). No HA changes were made.
 
 ## Local pause and emergency exit
-Enabled MQTT keeps telemetry and discovery live even when kiosk is paused. Exit kiosk PRESS persists pause before attempting to release UI lock; normal commands are rejected while paused, resume locally. Retained EXIT is ignored on replay and never retried. MQTT 3.1.1 does not expose publisher retain flag on live delivery, so always publish with retain=false. Do not treat an online receiver as proof of active kiosk. ACL must allow subscribing to R/kiosk/exit and publishing R/kiosk/paused and the two new discovery configs.
+Enabled MQTT keeps telemetry and discovery live even when kiosk is paused. Exit kiosk PRESS persists pause before attempting to release UI lock; normal commands are rejected while paused, resume locally or explicit Enter kiosk. Retained EXIT is ignored on replay and never retried. MQTT 3.1.1 does not expose publisher retain flag on live delivery, so always publish with retain=false. Do not treat an online receiver as proof of active kiosk. ACL must allow subscribing to R/kiosk/exit and publishing R/kiosk/paused and the two new discovery configs.
 
 0.7.2: an active kiosk attempts automatic saved-mode restoration on wake and user-present events, with bounded retries; no restore while paused, locked or in maintenance.
 
 0.7.3: existing ON/OFF topics and discovery are unchanged. Older Android ON gets one activity fallback within the existing five-second confirmation window. No new MQTT topic or automatic wake loop; screen hold is released on OFF/Exit.
+
+0.8.0: subscribe to R/kiosk/enter and R/brightness/auto/set, publish auto state/desired, two new discovery configs. Both kiosk buttons must use retain=false and QoS 0; retained replay ignored, no retries. Enter resumes explicitly and re-syncs targets; Exit wins if both arrive in one batch. Adaptive command precedes numeric brightness on replay; manual target never overrides adaptive ON.

@@ -18,7 +18,7 @@ data class MqttSettings(val enabled:Boolean=false,val host:String="",val port:In
     }
 }
 
-enum class MqttAction{SCREEN,BRIGHTNESS,RELOAD,MODE,EXIT}
+enum class MqttAction{SCREEN,BRIGHTNESS,ADAPTIVE,RELOAD,MODE,EXIT,ENTER}
 data class MqttCommand(val action:MqttAction,val value:String,val retained:Boolean)
 data class MqttPublication(val topic:String,val payload:String,val retain:Boolean=true,val qos:Int=1)
 class MqttTopics(val id:String,val version:String,val deviceName:String="Office Panel"){
@@ -29,10 +29,12 @@ class MqttTopics(val id:String,val version:String,val deviceName:String="Office 
     val brightSet="$root/brightness/set"
     val reloadSet="$root/reload/set"
     val modeSet="$root/mode/set"
+    val adaptiveSet="$root/brightness/auto/set"
+    val enterSet="$root/kiosk/enter"
     val exitSet="$root/kiosk/exit"
     val sync="$root/sync"
     val birth="homeassistant/status"
-    val subscriptions=arrayOf(screenSet,brightSet,reloadSet,birth,modeSet,sync,exitSet)
+    val subscriptions=arrayOf(screenSet,brightSet,reloadSet,birth,modeSet,sync,exitSet,enterSet,adaptiveSet)
     private fun q(s:String)="\""+s.replace("\\","\\\\").replace("\"","\\\"")+"\""
     private fun obj(vararg fields:Pair<String,String>)=fields.joinToString(",", "{","}"){(k,v)->q(k)+":"+v}
     private fun str(k:String,v:String)=k to q(v)
@@ -50,6 +52,9 @@ class MqttTopics(val id:String,val version:String,val deviceName:String="Office 
             str("payload_on","ON"),str("payload_off","OFF"),"optimistic" to "false","retain" to "true","qos" to "1"),
         config("number","brightness","Brightness",str("state_topic","$root/brightness/state"),str("command_topic",brightSet),
             str("unit_of_measurement","%"),"min" to "0","max" to "100","step" to "1","optimistic" to "false","retain" to "true","qos" to "1"),
+        config("switch","auto_brightness","Automatic brightness",str("state_topic","$root/brightness/auto/state"),str("command_topic",adaptiveSet),
+            str("payload_on","ON"),str("payload_off","OFF"),"optimistic" to "false","retain" to "true","qos" to "1"),
+        config("button","enter","Enter kiosk",str("command_topic",enterSet),str("payload_press","PRESS"),"retain" to "false","qos" to "0"),
         config("button","reload","Reload dashboard",str("command_topic",reloadSet),str("payload_press","PRESS"),"retain" to "false","qos" to "0"),
         config("button","exit","Exit kiosk",str("command_topic",exitSet),str("payload_press","PRESS"),"retain" to "false","qos" to "0"),
         config("binary_sensor","kiosk_paused","Kiosk paused",str("state_topic","$root/kiosk/paused"),str("payload_on","ON"),str("payload_off","OFF")),
@@ -66,6 +71,8 @@ class MqttTopics(val id:String,val version:String,val deviceName:String="Office 
         screenSet->if(payload in listOf("ON","OFF"))MqttCommand(MqttAction.SCREEN,payload,retained)else null
         brightSet->if(payload.matches(Regex("(?:0|[1-9][0-9]{0,2})(?:\\.0+)?")) && payload.toDoubleOrNull()?.let{it in 0.0..100.0}==true)
             MqttCommand(MqttAction.BRIGHTNESS,payload.toDouble().toInt().toString(),retained)else null
+        adaptiveSet->if(payload in listOf("ON","OFF"))MqttCommand(MqttAction.ADAPTIVE,payload,retained)else null
+        enterSet->if(!retained && payload=="PRESS")MqttCommand(MqttAction.ENTER,payload,false)else null
         exitSet->if(!retained && payload=="PRESS")MqttCommand(MqttAction.EXIT,payload,false)else null
         reloadSet->if(!retained && payload=="PRESS")MqttCommand(MqttAction.RELOAD,payload,false)else null
         else->null
@@ -84,6 +91,7 @@ class MqttTopics(val id:String,val version:String,val deviceName:String="Office 
             "mode/state" to (values["actual_mode"] ?: "unknown"),"mode/desired" to (values["desired_mode"] ?: "unknown"),
             "mode/reason" to (values["mode_reason"] ?: "none"),
             "screen/state" to actual,"screen/desired" to bool("desired_on"),"brightness/state" to (values["brightness_actual"] ?: value("brightness")),
+            "brightness/auto/state" to bool("auto_brightness_actual"),"brightness/auto/desired" to bool("auto_brightness"),
             "battery/state" to value("battery_percent"),"charging/state" to bool("charging"),"dashboard/state" to value("dashboard_state"),
             "kiosk/paused" to bool("kiosk_paused"),"version/state" to version,"display/state" to value("display_state"),"error/state" to errors.joinToString(";").ifEmpty{"none"}).map{MqttPublication("$root/${it.first}",it.second)}
     }
@@ -101,13 +109,13 @@ class MqttInbox(private val topics:MqttTopics){
         val text=bytes.toString(Charsets.UTF_8)
         if(topic==topics.sync){if(!retained)fence=text;return}
         if(topic==topics.birth){if(text=="online")born=true;return}
-        if((topic==topics.reloadSet || topic==topics.exitSet) && retained)return // Never replay a retained button on subscription.
+        if((topic==topics.reloadSet || topic==topics.exitSet || topic==topics.enterSet) && retained)return // Never replay a retained button on subscription.
         val c=topics.command(topic,text,retained)
         if(c==null){bad=true;return}
         queued[c.action]=c
     }
     @Synchronized fun take():List<MqttCommand> = queued.values.toList().also{queued.clear()}
-    @Synchronized fun retry(c:MqttCommand){if(c.action !in listOf(MqttAction.RELOAD,MqttAction.EXIT) && !queued.containsKey(c.action))queued[c.action]=c}
+    @Synchronized fun retry(c:MqttCommand){if(c.action !in listOf(MqttAction.RELOAD,MqttAction.EXIT,MqttAction.ENTER) && !queued.containsKey(c.action))queued[c.action]=c}
     @Synchronized fun birth():Boolean=born.also{born=false}
     @Synchronized fun invalid():Boolean=bad.also{bad=false}
 }

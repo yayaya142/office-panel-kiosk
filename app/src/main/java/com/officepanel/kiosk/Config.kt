@@ -43,6 +43,11 @@ class Config(context:Context) {
     var lastRefresh:String get()=p.getString("last_refresh","")!!; set(v){p.edit().putString("last_refresh",v).apply()}
     val brightness:Int get()=p.getInt("brightness",70)
     val autoBrightness:Boolean get()=p.getBoolean("auto_brightness",DeviceBrightness.isAuto(app))
+    fun persistAutoBrightness(v:Boolean):Boolean=synchronized(lock){
+        val before=autoBrightness
+        if(p.edit().putBoolean("auto_brightness",v).commit())true
+        else{p.edit().putBoolean("auto_brightness",before).apply();false}
+    }
     fun persistBrightness(v:Int):Boolean = synchronized(lock){
         require(v in 0..100)
         val before=brightness

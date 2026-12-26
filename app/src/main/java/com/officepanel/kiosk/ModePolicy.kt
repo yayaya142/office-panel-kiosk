@@ -35,17 +35,21 @@ class PowerSync(initialNow:Long){
     }
 }
 
-fun reconcileTargets(commands:List<MqttCommand>,allowSavedScreen:Boolean,savedOn:Boolean,savedMode:DisplayMode,savedBrightness:Int):List<MqttCommand>{
+fun reconcileTargets(commands:List<MqttCommand>,allowSavedScreen:Boolean,savedOn:Boolean,savedMode:DisplayMode,savedBrightness:Int,savedAdaptive:Boolean?=null):List<MqttCommand>{
     val merged=commands.associateBy{it.action}.toMutableMap()
     if(allowSavedScreen)merged.putIfAbsent(MqttAction.SCREEN,MqttCommand(MqttAction.SCREEN,if(savedOn)"ON" else "OFF",true))
     merged.putIfAbsent(MqttAction.MODE,MqttCommand(MqttAction.MODE,savedMode.wire,true))
+    if(savedAdaptive!=null)merged.putIfAbsent(MqttAction.ADAPTIVE,MqttCommand(MqttAction.ADAPTIVE,if(savedAdaptive)"ON" else "OFF",true))
     merged.putIfAbsent(MqttAction.BRIGHTNESS,MqttCommand(MqttAction.BRIGHTNESS,savedBrightness.toString(),true))
+    if(merged[MqttAction.ADAPTIVE]?.value=="ON")merged.remove(MqttAction.BRIGHTNESS)
     return merged.values.sortedBy{when(it.action){
-        MqttAction.SCREEN->if(it.value=="OFF")0 else 3
+        MqttAction.SCREEN->if(it.value=="OFF")0 else 4
         MqttAction.MODE->1
-        MqttAction.BRIGHTNESS->2
-        MqttAction.RELOAD->4
-        MqttAction.EXIT->-1
+        MqttAction.ADAPTIVE->2
+        MqttAction.BRIGHTNESS->3
+        MqttAction.RELOAD->5
+        MqttAction.EXIT->-2
+        MqttAction.ENTER->-1
     }}
 }
 fun allowAutomaticOff(desiredMode:DisplayMode,actualMode:String,syncBlocked:Boolean)=
@@ -100,3 +104,19 @@ internal fun shouldHoldDisplay(active:Boolean,desiredOn:Boolean,actualOn:Boolean
 /** One fallback per explicit wake command; keep total confirmation window bounded at five seconds. */
 internal fun shouldTryWakeFallback(api:Int,waking:Boolean,started:Long,now:Long)=
     api<=32 && waking && now-started in 1200 until 5000
+
+
+internal fun allowedWhilePaused(action:MqttAction)=action==MqttAction.EXIT || action==MqttAction.ENTER
+
+/** Exit wins a simultaneous batch. Adaptive mode precedes numeric brightness; other order stays stable. */
+internal fun prioritizeCommands(commands:List<MqttCommand>):List<MqttCommand>{
+    val safe=if(commands.any{it.action==MqttAction.EXIT})commands.filter{it.action!=MqttAction.ENTER}else commands
+    return safe.sortedBy{when(it.action){MqttAction.EXIT->0;MqttAction.ENTER->1;MqttAction.SCREEN->if(it.value=="OFF")2 else 5;MqttAction.ADAPTIVE->3;MqttAction.RELOAD->6;else->4}}
+}
+
+internal fun shouldRestoreAfterBoot(active:Boolean,configured:Boolean,desiredOn:Boolean,screenOn:Boolean,mqttEnabled:Boolean)=
+    active && configured && desiredOn && !screenOn && !mqttEnabled
+
+/** Only a non-secure lock screen may be dismissed after boot, once, after target synchronization. */
+internal fun shouldDismissBootKeyguard(active:Boolean,desiredOn:Boolean,actualOn:Boolean,locked:Boolean,secure:Boolean,synced:Boolean,busy:Boolean)=
+    active && desiredOn && actualOn && locked && !secure && synced && !busy

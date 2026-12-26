@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-26
+- HA MQTT Discovery: Automatic brightness switch (actual and requested states) and non-retained Enter kiosk button. Exit wins simultaneous commands.
+- Boot/package replacement arms kiosk restore on non-owner devices; respect pause, HA OFF, permissions and secure lock.
+- Older Android wake: Activity-first plus legacy pulse and one bounded retry; expanded safe diagnostics.
+- Review remaining backlog; build 20; physical Samsung/HA acceptance pending.
+
 ## 0.7.3 — 2026-12-26
 - Legacy Android wake pulse now has one bounded Activity fallback if display stays off; physical confirmation still required.
 - Confirmed mode stays awake while active and HA target ON; release on OFF, pause, maintenance, test or service stop. Diagnostic hold and path logs.
