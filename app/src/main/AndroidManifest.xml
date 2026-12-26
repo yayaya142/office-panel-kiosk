@@ -20,7 +20,7 @@
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".WakeActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="com.officepanel.kiosk.wake" android:showWhenLocked="true" android:turnScreenOn="true" android:theme="@style/AppTheme"/>
+        <activity android:name=".WakeActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="com.officepanel.kiosk.wake" android:theme="@style/AppTheme"/>
         <activity-alias android:name=".KioskHome" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
         </activity-alias>

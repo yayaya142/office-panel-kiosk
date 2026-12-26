@@ -361,5 +361,16 @@ fun main(){
         val s=t.state(mapOf("actual_mode" to "unknown","desired_mode" to "Photos","mode_reason" to "screen_off"),"none").associate{it.topic to it.payload}
         check(s[t.root+"/mode/state"]=="unknown" && s[t.root+"/mode/select_state"]=="None" && s[t.root+"/mode/desired"]=="Photos" && s[t.root+"/mode/reason"]=="screen_off")
     }
+    checkCase("display hold requires active confirmed ON; releases on OFF, pause, maintenance, test, app switch"){
+        for (active in listOf(false,true)) for(desired in listOf(false,true)) for(actual in listOf(false,true))
+            for(maintenance in listOf(false,true)) for(test in listOf(false,true)) for(mode in listOf(false,true))
+                check(shouldHoldDisplay(active,desired,actual,maintenance,test,mode)==
+                    (active && desired && actual && !maintenance && !test && mode))
+    }
+    checkCase("legacy wake fallback only for ON within bounded confirmation window"){
+        for(api in listOf(28,30,32,33,36)) for(on in listOf(false,true))
+            for(elapsed in listOf(0L,1199,1200,3000,4999,5000,6000))
+                check(shouldTryWakeFallback(api,on,1000,1000+elapsed)==(api<=32 && on && elapsed in 1200 until 5000))
+    }
     println("$count test groups passed")
 }

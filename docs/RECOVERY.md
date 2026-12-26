@@ -1,4 +1,4 @@
-# Recovery / rollback — 0.7.2
+# Recovery / rollback — 0.7.3
 
 For the no-owner trial use normal Android Home/Recents; app does not replace launcher. From persistent notification tap for protected PIN settings (or 5 corner taps in Panel). Release kiosk / Device Owner stops service and removes admin/management where present; with no owner, simply stops control and releases admin. PIN-protected settings and HA login kept. If setup is lost, disable Device Admin in Android Settings > Security > Device admin apps before uninstall.
 
@@ -6,7 +6,7 @@ For the no-owner trial use normal Android Home/Recents; app does not replace lau
 Open from Android launcher: 5-second recovery prompt; select Open settings / skip kiosk and authenticate existing PIN if enabled. Or hold the panel top-right corner for 2.2 seconds / tap five times / use notification. Press Exit Kiosk / Android Home. Normal bars and Android Home in the non-owner trial, locally paused persisted; HA commands ignored/offline. Resume from protected settings or reopen via launcher and let the countdown finish. Do not clear app data. If stuck on 0.5.0/0.5.1, install the signed 0.5.2 update in-place; ADB force-stop (if authorized) is not Clear data. Screen pinning and explicitly owner-managed HOME may still impose OS constraints. Temporary exit never clears owner/admin/launcher policies.
 
 ## Return to an older version without deliberate data deletion
-**Important: the previously supplied 0.3.0 rollback (code 6) is only for 0.4.0 (code 5). It cannot downgrade 0.7.2 (code 18). Build a new recovery APK from the desired historical source with a versionCode higher than the installed code and the original signer before attempting rollback; no new rollback APK is supplied with 0.7.2.**
+**Important: the previously supplied 0.3.0 rollback (code 6) is only for 0.4.0 (code 5). It cannot downgrade 0.7.3 (code 19). Build a new recovery APK from the desired historical source with a versionCode higher than the installed code and the original signer before attempting rollback; no new rollback APK is supplied with 0.7.3.**
 Stop HA commands/automations targeting this tablet (user/HA agent only), open kiosk settings and temporarily disable MQTT if needed. Do not clear data or uninstall. Use signed compatibility rollback, old release source rebuilt with versionCode 6 (0.4.0 is 5).
 ```bash
 adb -s <approved-serial> install -r OfficePanelKiosk-0.3.0-rollback.apk

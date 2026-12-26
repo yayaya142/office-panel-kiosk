@@ -1,10 +1,10 @@
-# Testing — 0.7.2 — 2026-12-26
+# Testing — 0.7.3 — 2026-12-26
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
 |---|---|---|
 | Kotlin compile, APK assemble/sign/verify, same signer as 0.3.0 | Linux, Android SDK 36 | PASS (build/static; not install) |
-| Core automated tests (42 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
+| Core automated tests (44 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
 | MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (11 groups, including mock pause and exit with real broker) |
 | API30 emulator 1280x800 | Prior environment unable to boot (no /dev/kvm) | NOT TESTED; no emulated Android behavior verified |
 | Actual HA integration, TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, foreground launch/UsageEvents, brightness, physical screen | Android/HA | NOT TESTED |
@@ -13,6 +13,10 @@ Validation candidate. Maintainer did not access a physical tablet, HA instance, 
 Core tests are not Android screen transitions; MQTT test exercises real transport and broker with synthetic credentials/adapter, not real Wi-Fi or HA. Changed endpoint = 127.0.0.1 -> 127.0.0.2, not DHCP/mDNS. Boot, charger broadcast, Doze and Samsung process survival remain unproven. No claims of 8h or 24h reliability.
 
 Reproduce: `./scripts/test-core.sh` and `./scripts/test-mqtt.sh` (local Mosquitto and synthetic credentials). Build as README. Legacy HTTP acceptance helper was for older HTTP control and should not be used; optional HTTP is now read-only. First run disposable API30 with fake HA, test Android permissions and update from 0.3.0 then signed rollback; do not provision owner. Manual test on real tablet follows only with user approval.
+
+## 0.7.3 older tablet wake and timeout
+- Field evidence: SM-T290 Android 11 on 0.7.0 confirmed two ON and three failed ON commands after successful OFF commands; MQTT online and all permissions granted at export. Local pause blocks HA actuation by design. Timeout during active ON has not been established in the log.
+- Host core: 64 hold eligibility combinations; legacy wake fallback window and API/action matrix. Physical acceptance pending: 10 OFF/ON cycles on each tablet; check logs for fallback/confirmed display; at least 10 minutes on a confirmed mode with HA target ON (longer than previous timeout), then HA OFF and local/HA Exit; verify hold released during maintenance and test, no secure-keyguard bypass, and settings/login unchanged.
 
 ## 0.7.2 paused screen test
 - SM-P610 report 0.7.0: Device Admin and overlay granted, MQTT online, paused; old test rejected. Physical pending: test OFF/ON with paused receiver, no HA target or pause change; missing permission messages and physical wake.

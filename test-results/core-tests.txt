@@ -40,4 +40,6 @@ PASS stable Android-scoped identity and two isolated topic roots
 PASS charger sync blocks stale OFF, expires in 60s, rejects stale generation
 PASS mode and screen targets independent; reconciliation never replays stale OFF
 PASS MQTT mode grammar and unknown state separate from desired
-42 test groups passed
+PASS display hold requires active confirmed ON; releases on OFF, pause, maintenance, test, app switch
+PASS legacy wake fallback only for ON within bounded confirmation window
+44 test groups passed

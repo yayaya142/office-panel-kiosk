@@ -92,3 +92,11 @@ internal class WakeRestore(private val maxAttempts:Int=3){
         pending && active && interactive && unlocked && !maintenance && !busy && attempts<maxAttempts && now>=nextAt
     fun tried(now:Long){attempts++;nextAt=now+4000;if(attempts>=maxAttempts)pending=false}
 }
+
+/** Hold an already lit, confirmed kiosk surface only; never override OFF, pause, settings or the test. */
+internal fun shouldHoldDisplay(active:Boolean,desiredOn:Boolean,actualOn:Boolean,maintenance:Boolean,test:Boolean,modeConfirmed:Boolean)=
+    active && desiredOn && actualOn && !maintenance && !test && modeConfirmed
+
+/** One fallback per explicit wake command; keep total confirmation window bounded at five seconds. */
+internal fun shouldTryWakeFallback(api:Int,waking:Boolean,started:Long,now:Long)=
+    api<=32 && waking && now-started in 1200 until 5000

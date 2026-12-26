@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3 — 2026-12-26
+- Legacy Android wake pulse now has one bounded Activity fallback if display stays off; physical confirmation still required.
+- Confirmed mode stays awake while active and HA target ON; release on OFF, pause, maintenance, test or service stop. Diagnostic hold and path logs.
+- Build 19; physical Samsung wake/timeout acceptance pending.
+
 ## 0.7.2 — 2026-12-26
 - Explicit local screen test while kiosk paused with receiver running; preserve HA target and local pause; identify missing Device Admin, overlay or receiver individually.
 - Build 18, original signer; physical wake acceptance pending.

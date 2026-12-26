@@ -710,7 +710,7 @@ class MainActivity:Activity(){
             "Receiver running: ${KioskService.instance!=null}",
             "MQTT saved: enabled=${m.enabled}, endpoint=${if(m.host.isEmpty())"auto discovery" else "manual"}, port=${m.port}, tls=${m.tls}, preferred service set=${m.serviceName.isNotEmpty()}, credentials saved=${config.hasMqttCredentials}",
             "Configuration: setup complete=${config.setupComplete}, photo app selected=${config.photoPackage.isNotEmpty()}, dashboard configured=${config.dashboardConfigured}, PIN enabled=${config.hasPin}",
-            "Screen: interactive=${pm.isInteractive}, desired on=${config.desired}, brightness target=${config.brightness}%, adaptive requested=${config.autoBrightness}, adaptive actual=${DeviceBrightness.isAuto(this)}",
+            "Screen: interactive=${pm.isInteractive}, desired on=${config.desired}, keep-awake=${KioskService.instance?.screenHoldActive==true}, brightness target=${config.brightness}%, adaptive requested=${config.autoBrightness}, adaptive actual=${DeviceBrightness.isAuto(this)}",
             "Dashboard care: pixel shift=${config.pixelShift}, watchdog=${config.dashboardWatchdog}",
             permissionText(),
             "", "Recent events (local time; up to ${SafeLog.LIMIT} entries)", SafeLog.text()).joinToString("\n")

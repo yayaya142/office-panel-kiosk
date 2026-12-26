@@ -51,6 +51,12 @@ class KioskService:Service(),ApiActions {
     private var cpu:PowerManager.WakeLock?=null
     private var wifi:WifiManager.WifiLock?=null
     private var wakePulse:PowerManager.WakeLock?=null
+    private var displayHold:PowerManager.WakeLock?=null
+    private var nextHoldAttempt=0L
+    private var wakeSurfaceUntil=0L
+    val screenHoldActive get()=displayHold?.isHeld==true
+    val wakeSurfaceAllowed get()=active && SystemClock.elapsedRealtime()<wakeSurfaceUntil &&
+        (gate.testActive || (config.controlActive && config.desired))
     private var receiverRegistered=false
     private var networkRegistered=false
     private var mqttNetwork:Network?=null
@@ -132,7 +138,7 @@ class KioskService:Service(),ApiActions {
             if(actual)releaseWakePulse()
             if(config.controlActive){
                 requestModeRestore()
-                SafeLog.add("Display ${if(actual)"ON" else "OFF"}; kiosk restore armed")
+                SafeLog.add("Display ${if(actual)"ON" else "OFF"}; desired=${policy.desiredOn}; hold=$screenHoldActive; kiosk restore armed")
             }
             MainActivity.current?.applyScreenState(actual,policy.desiredOn)
         }
@@ -145,6 +151,7 @@ class KioskService:Service(),ApiActions {
                 observeActual(now)
                 if(config.mqttSettings.enabled)powerSync.tick(now)
                 updateMode(now)
+                updateDisplayHold(now)
                 val a=MainActivity.current
                 a?.expireWakeRequest()
                 a?.expireSettings()
@@ -213,7 +220,7 @@ class KioskService:Service(),ApiActions {
         server?.close();server=null
         mqtt?.close();mqtt=null
         testWorker.shutdownNow();gate.endTest()
-        releaseWakePulse()
+        releaseWakePulse();releaseDisplayHold();wakeSurfaceUntil=0
         runCatching{wifi?.let{if(it.isHeld)it.release()}};wifi=null
         runCatching{cpu?.let{if(it.isHeld)it.release()}};cpu=null
         SafeLog.add("Control service stopped")
@@ -322,34 +329,63 @@ class KioskService:Service(),ApiActions {
     fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
     fun attach(a:MainActivity){a.applyScreenState(actualOn,policy.desiredOn)}
     private fun releaseWakePulse(){runCatching{wakePulse?.let{if(it.isHeld)it.release()}};wakePulse=null}
+    private fun releaseDisplayHold(){
+        val held=screenHoldActive
+        runCatching{displayHold?.let{if(it.isHeld)it.release()}}
+        displayHold=null;nextHoldAttempt=0
+        if(held)SafeLog.add("Display keep-awake released")
+    }
+    @Suppress("DEPRECATION")
+    private fun updateDisplayHold(now:Long){
+        val eligible=shouldHoldDisplay(config.controlActive && config.configured,policy.desiredOn,actualOn,
+            MainActivity.current?.maintenanceActive==true,gate.testActive,lastMode.mode==config.desiredMode.wire)
+        if(!eligible){releaseDisplayHold();return}
+        if(screenHoldActive || now<nextHoldAttempt)return
+        nextHoldAttempt=now+30_000
+        runCatching{
+            // No ACQUIRE_CAUSES_WAKEUP: this hold cannot turn an off screen on.
+            displayHold=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK,"OfficePanel:display-hold")
+                .apply{setReferenceCounted(false);acquire()}
+            SafeLog.add("Display keep-awake acquired; mode=${config.desiredMode.wire}")
+        }.onFailure{SafeLog.add("Display keep-awake failed; backing off")}
+    }
     private fun sleep(test:Boolean=false):Boolean=if(!config.controlActive && !(test && gate.testActive))false else try{
-        wakePendingUntil=0;releaseWakePulse()
+        wakePendingUntil=0;wakeSurfaceUntil=0;releaseWakePulse();releaseDisplayHold()
         MainActivity.current?.cancelWake()
         if(!dpm.isAdminActive(admin))false else {dpm.lockNow();true}
     }catch(_:Exception){false}
-    @Suppress("DEPRECATION")
-    private fun wake(test:Boolean=false):Boolean=if(!config.controlActive && !(test && gate.testActive))false else try{
-        releaseWakePulse()
-        if(Build.VERSION.SDK_INT<=32){
-            // Physical wake only. Do not foreground Panel as a side effect of an ON command.
-            wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
-                .apply{setReferenceCounted(false);acquire(3500L)}
-            true
-        }else {
-            // API 33+: dedicated blank activity turns screen on without exposing the dashboard over keyguard.
-            // Android background launch policy still applies; Overlay access is necessary on this trial.
-            if(MainActivity.current?.isInForeground!=true && !Settings.canDrawOverlays(this) && !owner){
-                SafeLog.add("Wake blocked: background launch permission missing");false
-            }else{
-                SafeLog.add("Wake requested: Android wake activity")
-                startActivity(Intent(this,WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                true
-            }
+    private fun launchWakeSurface(test:Boolean):Boolean{
+        if(!config.controlActive && !(test && gate.testActive))return false
+        if(MainActivity.current?.isInForeground!=true && !Settings.canDrawOverlays(this) && !owner){
+            SafeLog.add("Wake activity blocked: background launch permission missing");return false
         }
-    }catch(_:Exception){wakePendingUntil=0;releaseWakePulse();false}
+        return try{
+            wakeSurfaceUntil=SystemClock.elapsedRealtime()+5500
+            SafeLog.add("Wake requested: Android wake activity; api=${Build.VERSION.SDK_INT}")
+            startActivity(Intent(this,WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            true
+        }catch(_:Exception){wakeSurfaceUntil=0;SafeLog.add("Wake activity launch failed");false}
+    }
+    @Suppress("DEPRECATION")
+    private fun wake(test:Boolean=false):Boolean{
+        if(!config.controlActive && !(test && gate.testActive))return false
+        releaseWakePulse();wakeSurfaceUntil=0
+        if(Build.VERSION.SDK_INT>32)return launchWakeSurface(test)
+        // Prefer the existing wake pulse on older devices, but a successful acquire is not a confirmed wake.
+        return try{
+            wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
+                .apply{setReferenceCounted(false);acquire(5500L)}
+            SafeLog.add("Wake requested: legacy wake pulse; api=${Build.VERSION.SDK_INT}")
+            true
+        }catch(_:Exception){
+            releaseWakePulse()
+            SafeLog.add("Legacy wake pulse failed; trying wake activity")
+            launchWakeSurface(test)
+        }
+    }
 
     fun onLocalPause(){
-        releaseWakePulse();wakePendingUntil=0;modePending=false;modeVerifyUntil=0;wakeRestore.cancel()
+        releaseWakePulse();releaseDisplayHold();wakePendingUntil=0;wakeSurfaceUntil=0;modePending=false;modeVerifyUntil=0;wakeRestore.cancel()
         if(!config.receiverNeeded)stopSelf()
     }
     fun onLocalResume(){
@@ -459,7 +495,7 @@ class KioskService:Service(),ApiActions {
             .put("maintenance_remaining_seconds",a?.maintenanceRemaining ?: 0)
             .put("manual_grace_seconds",policy.graceSeconds(SystemClock.elapsedRealtime()))
             .put("screen_test_active",gate.testActive).put("cpu_lock_held",cpu?.isHeld==true)
-            .put("wifi_lock_held",wifi?.isHeld==true).put("network_available",connectivity.activeNetwork!=null)
+            .put("screen_hold_active",screenHoldActive).put("wifi_lock_held",wifi?.isHeld==true).put("network_available",connectivity.activeNetwork!=null)
             .put("device_admin",dpm.isAdminActive(admin))
     }
     override fun status()=ui{ApiReply(200,snapshot().toString())}
@@ -481,6 +517,7 @@ class KioskService:Service(),ApiActions {
                 if(!test && !config.persistDesired(on))return@ui "persistence_failed"
                 observeActual(SystemClock.elapsedRealtime())
                 if(!test)policy.command(on)
+                if(!on){releaseDisplayHold();wakeSurfaceUntil=0;releaseWakePulse()}
                 if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
                 if(confirmed(on))return@ui ""
@@ -491,11 +528,26 @@ class KioskService:Service(),ApiActions {
                 }
             }
             if(result.isNotEmpty())return ui{ApiReply(if(result=="persistence_failed")503 else 409,snapshot().put("error",result).toString())}
-            val until=SystemClock.elapsedRealtime()+5000
-            while(active && SystemClock.elapsedRealtime()<until && !confirmed(on))Thread.sleep(60)
+            val begin=SystemClock.elapsedRealtime()
+            val until=begin+5000
+            var fallbackTried=false
+            while(active && SystemClock.elapsedRealtime()<until && !confirmed(on)){
+                if(!fallbackTried && shouldTryWakeFallback(Build.VERSION.SDK_INT,on,begin,SystemClock.elapsedRealtime())){
+                    fallbackTried=true
+                    ui {
+                        if(!actualOn && wakeSurfaceUntil==0L && gate.commandActive &&
+                            (if(test)gate.testActive else config.controlActive && config.desired && MainActivity.current?.maintenanceActive!=true)){
+                            SafeLog.add("Legacy wake not confirmed; trying wake activity")
+                            launchWakeSurface(test)
+                        }
+                    }
+                }
+                Thread.sleep(60)
+            }
             return ui {
                 observeActual(SystemClock.elapsedRealtime())
                 val achieved=confirmed(on)
+                if(on && !achieved){releaseWakePulse();wakeSurfaceUntil=0}
                 SafeLog.add("Screen command: requested=${if(on) "ON" else "OFF"}; confirmed=$achieved; display=${displayName()}")
                 val body=snapshot()
                 if(!achieved)body.put("error","screen_transition_not_confirmed")

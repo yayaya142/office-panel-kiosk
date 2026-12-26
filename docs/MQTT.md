@@ -1,4 +1,4 @@
-# MQTT contract — 0.7.2
+# MQTT contract — 0.7.3
 
 MQTT is the remote control plane. HA owns all schedules, presence, alarm, guests and charger automation. This app does not change HA. Use an existing private Mosquitto broker. No tablet IP is needed. Leave broker host blank for Android NSD discovery of `_home-assistant._tcp`, which remembers a unique HA service name; specify a private hostname/IP manually when needed. TLS requires a manual hostname and a trusted certificate (no bypass). Port defaults to 1883; plaintext includes credentials on the wire. Do not expose broker/diagnostics to the internet. Use dedicated credentials per tablet and a trusted LAN. Credentials are entered in local settings (PIN if enabled), encrypted with AndroidKeyStore; password field is blank on subsequent opens, never revealed in logs/settings.
 
@@ -93,3 +93,5 @@ Mode alone doesn't turn the screen on; command ON explicitly when needed. To obs
 Enabled MQTT keeps telemetry and discovery live even when kiosk is paused. Exit kiosk PRESS persists pause before attempting to release UI lock; normal commands are rejected while paused, resume locally. Retained EXIT is ignored on replay and never retried. MQTT 3.1.1 does not expose publisher retain flag on live delivery, so always publish with retain=false. Do not treat an online receiver as proof of active kiosk. ACL must allow subscribing to R/kiosk/exit and publishing R/kiosk/paused and the two new discovery configs.
 
 0.7.2: an active kiosk attempts automatic saved-mode restoration on wake and user-present events, with bounded retries; no restore while paused, locked or in maintenance.
+
+0.7.3: existing ON/OFF topics and discovery are unchanged. Older Android ON gets one activity fallback within the existing five-second confirmation window. No new MQTT topic or automatic wake loop; screen hold is released on OFF/Exit.
