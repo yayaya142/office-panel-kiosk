@@ -18,28 +18,33 @@ data class MqttSettings(val enabled:Boolean=false,val host:String="",val port:In
     }
 }
 
-enum class MqttAction{SCREEN,BRIGHTNESS,RELOAD}
+enum class MqttAction{SCREEN,BRIGHTNESS,RELOAD,MODE}
 data class MqttCommand(val action:MqttAction,val value:String,val retained:Boolean)
 data class MqttPublication(val topic:String,val payload:String,val retain:Boolean=true,val qos:Int=1)
-class MqttTopics(val id:String,val version:String){
+class MqttTopics(val id:String,val version:String,val deviceName:String="Office Panel"){
     init{require(id.matches(Regex("[a-f0-9]{32}")))}
     val root="office_panel/$id"
     val availability="$root/availability"
     val screenSet="$root/screen/set"
     val brightSet="$root/brightness/set"
     val reloadSet="$root/reload/set"
+    val modeSet="$root/mode/set"
+    val sync="$root/sync"
     val birth="homeassistant/status"
-    val subscriptions=arrayOf(screenSet,brightSet,reloadSet,birth)
+    val subscriptions=arrayOf(screenSet,brightSet,reloadSet,birth,modeSet,sync)
     private fun q(s:String)="\""+s.replace("\\","\\\\").replace("\"","\\\"")+"\""
     private fun obj(vararg fields:Pair<String,String>)=fields.joinToString(",", "{","}"){(k,v)->q(k)+":"+v}
     private fun str(k:String,v:String)=k to q(v)
-    private val device=obj("identifiers" to "[${q("office_panel_$id")}]",str("name","Office Panel Kiosk"),str("manufacturer","Office Panel"),str("model","Android Kiosk"),str("sw_version",version))
+    private val device=obj("identifiers" to "[${q("office_panel_$id")}]",str("name",deviceName),str("manufacturer","Office Panel"),str("model","Android Kiosk"),str("sw_version",version))
     private fun config(component:String,key:String,name:String,vararg extras:Pair<String,String>):MqttPublication {
         val fields=arrayOf(str("name",name),str("unique_id","office_panel_${id}_$key"),str("availability_topic",availability),
             str("payload_available","online"),str("payload_not_available","offline"),"device" to device)
         return MqttPublication("homeassistant/$component/office_panel_$id/$key/config",obj(*fields,*extras))
     }
     fun discoveries()=listOf(
+        config("select","mode","Mode",str("state_topic","$root/mode/select_state"),str("command_topic",modeSet),
+            "options" to "[\"Panel\",\"Photos\"]","optimistic" to "false","retain" to "true","qos" to "1"),
+        config("sensor","actual_mode","Actual mode",str("state_topic","$root/mode/state")),
         config("switch","screen","Screen",str("state_topic","$root/screen/state"),str("command_topic",screenSet),
             str("payload_on","ON"),str("payload_off","OFF"),"optimistic" to "false","retain" to "true","qos" to "1"),
         config("number","brightness","Brightness",str("state_topic","$root/brightness/state"),str("command_topic",brightSet),
@@ -54,6 +59,7 @@ class MqttTopics(val id:String,val version:String){
         config("sensor","error","Last command error",str("state_topic","$root/error/state"),str("entity_category","diagnostic"))
     )
     fun command(topic:String,payload:String,retained:Boolean):MqttCommand?=when(topic){
+        modeSet->DisplayMode.parse(payload)?.let{MqttCommand(MqttAction.MODE,it.wire,retained)}
         screenSet->if(payload in listOf("ON","OFF"))MqttCommand(MqttAction.SCREEN,payload,retained)else null
         brightSet->if(payload.matches(Regex("(?:0|[1-9][0-9]{0,2})(?:\\.0+)?")) && payload.toDoubleOrNull()?.let{it in 0.0..100.0}==true)
             MqttCommand(MqttAction.BRIGHTNESS,payload.toDouble().toInt().toString(),retained)else null
@@ -64,9 +70,18 @@ class MqttTopics(val id:String,val version:String){
         val actual=when{values["screen_on"]=="true" && values["display_state"]=="on"->"ON";values["screen_on"]=="false" && values["display_state"]=="off"->"OFF";else->"None"}
         fun value(k:String)=values[k] ?: "None"
         fun bool(k:String)=when(values[k]){"true"->"ON";"false"->"OFF";else->"None"}
-        return listOf("screen/state" to actual,"screen/desired" to bool("desired_on"),"brightness/state" to value("brightness"),
+        val modeError=values["mode_error"]?.takeIf{it!="none"}
+        val recoveredMode=values["actual_mode"]==values["desired_mode"] && values["actual_mode"] in listOf("Panel","Photos")
+        val commandError=if(recoveredMode && modeError==null && error in listOf("mode:screen_off_deferred","mode:keyguard_locked","mode:activity_not_confirmed"))"none" else error
+        val errors=listOfNotNull(commandError.takeIf{it!="none"},modeError?.let{"mode:$it"},
+            values["brightness_error"]?.takeIf{it!="none"}?.let{"brightness:$it"},
+            values["power_error"]?.takeIf{it!="none"}?.let{"power:$it"}).distinct()
+        return listOf("mode/select_state" to (values["actual_mode"]?.takeIf{DisplayMode.parse(it)!=null} ?: "None"),
+            "mode/state" to (values["actual_mode"] ?: "unknown"),"mode/desired" to (values["desired_mode"] ?: "unknown"),
+            "mode/reason" to (values["mode_reason"] ?: "none"),
+            "screen/state" to actual,"screen/desired" to bool("desired_on"),"brightness/state" to (values["brightness_actual"] ?: value("brightness")),
             "battery/state" to value("battery_percent"),"charging/state" to bool("charging"),"dashboard/state" to value("dashboard_state"),
-            "version/state" to version,"display/state" to value("display_state"),"error/state" to error).map{MqttPublication("$root/${it.first}",it.second)}
+            "version/state" to version,"display/state" to value("display_state"),"error/state" to errors.joinToString(";").ifEmpty{"none"}).map{MqttPublication("$root/${it.first}",it.second)}
     }
 }
 
@@ -75,9 +90,12 @@ class MqttInbox(private val topics:MqttTopics){
     private val queued=LinkedHashMap<MqttAction,MqttCommand>()
     private var born=false
     private var bad=false
+    private var fence:String?=null
+    @Synchronized fun synced(nonce:String)=fence==nonce
     @Synchronized fun receive(topic:String,bytes:ByteArray,retained:Boolean){
         if(bytes.size>32){bad=true;return}
         val text=bytes.toString(Charsets.UTF_8)
+        if(topic==topics.sync){if(!retained)fence=text;return}
         if(topic==topics.birth){if(text=="online")born=true;return}
         if(topic==topics.reloadSet && retained)return // Never replay a retained button on subscription.
         val c=topics.command(topic,text,retained)

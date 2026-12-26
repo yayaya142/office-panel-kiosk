@@ -122,14 +122,14 @@ object DailyRefresh {
 }
 
 /** Shared validation for first setup, changes and host tests. */
-data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings())
+data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="")
 object SettingsValidation {
     fun urlOk(url:String)=url.length in 1..2048 && Origin.parse(url)!=null
     fun portOk(port:Int?)=port!=null && port in 1024..65535
     fun refreshOk(time:String)=time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))
     fun pinOk(pin:String)=pin.matches(Regex("[0-9]{4,12}"))
     fun brightnessOk(level:Int?)=level!=null && level in 0..100
-    fun valid(d:SettingsDraft)=urlOk(d.url)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid()
+    fun valid(d:SettingsDraft)=urlOk(d.url)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid() && d.deviceName.length in 1..64 && !d.deviceName.any{it.isISOControl()} && (d.recoveryId.isEmpty() || DeviceIdentity.valid(d.recoveryId))
 }
 
 data class ApiRequest(val method:String, val path:String, val headers: Map<String,String>, val body:String)

@@ -28,4 +28,8 @@ PASS bounded socket overload returns busy and listener recovers
 PASS MQTT settings validation and optional HTTP diagnostics
 PASS MQTT discoveries one stable device, retained desired vs actual, nonretained reload
 PASS MQTT command exact schema, bounded mailbox, retained reload rejected
-30 test groups passed
+PASS stable Android-scoped identity and two isolated topic roots
+PASS charger sync blocks stale OFF, expires in 60s, rejects stale generation
+PASS mode and screen targets independent; reconciliation never replays stale OFF
+PASS MQTT mode grammar and unknown state separate from desired
+34 test groups passed

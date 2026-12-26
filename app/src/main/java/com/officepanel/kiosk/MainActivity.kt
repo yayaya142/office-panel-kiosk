@@ -64,6 +64,7 @@ class MainActivity:Activity(){
     private var wakingUntil=0L
     private var refreshingWhileOff=false
     private var leaving=false
+    private var launchRequest:String?=null
     @Volatile var dashboardLoaded=false; private set
     @Volatile var isInForeground=false; private set
     val settingsOpen get()=settings!=null || pinDialog?.isShowing==true
@@ -71,6 +72,7 @@ class MainActivity:Activity(){
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        launchRequest=intent.action
         SafeLog.initialize(this)
         current=this
         config=Config(this); dpm=getSystemService(DevicePolicyManager::class.java); pm=getSystemService(PowerManager::class.java)
@@ -96,6 +98,8 @@ class MainActivity:Activity(){
     }
     override fun onNewIntent(intent:Intent){
         super.onNewIntent(intent)
+        launchRequest=intent.action
+        if(isInForeground)handleLaunchRequest()
         if(KioskService.instance?.consumeWake()==true) prepareWake()
         immersive()
     }
@@ -105,6 +109,12 @@ class MainActivity:Activity(){
         if(config.configured && config.enabled && KioskService.instance==null)startControl()
         applyScreenState(pm.isInteractive,config.desired)
         statusView?.text=permissionText()
+        handleLaunchRequest()
+    }
+    private fun handleLaunchRequest(){
+        val request=launchRequest;launchRequest=null
+        if(request==OPEN_SETTINGS && config.hasPin)askPin()
+        else if(request==Intent.ACTION_MAIN && config.configured && !settingsOpen)KioskService.instance?.requestModeRestore()
     }
     override fun onPause(){
         isInForeground=false
@@ -175,7 +185,7 @@ class MainActivity:Activity(){
         if(owner) setShowWhenLocked(true)
         pinDialog?.dismiss();sensitiveDialog?.dismiss();closeSettings(); immersive()
     }
-    fun applyBrightness(){ window.attributes=window.attributes.apply { screenBrightness=(config.brightness.coerceAtLeast(1)/100f) } }
+    fun applyBrightness(){ window.attributes=window.attributes.apply { screenBrightness=if(Settings.System.canWrite(this@MainActivity))WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else (config.brightness.coerceAtLeast(1)/100f) } }
     fun applyScreenState(on:Boolean,desired:Boolean) {
         val changed=actualOn!=on
         actualOn=on
@@ -354,7 +364,7 @@ class MainActivity:Activity(){
         val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),0,dp(22),0); addView(input) }
         val dialog=AlertDialog.Builder(this).setTitle("Unlock settings").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Unlock",null).create()
         pinDialog=dialog
-        dialog.setOnDismissListener { pinDialog=null; immersive() }
+        dialog.setOnDismissListener { pinDialog=null; immersive();handler.post{if(!settingsOpen)KioskService.instance?.requestModeRestore()} }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if(config.lockedMs()>0){input.error="Try again in "+((config.lockedMs()+999)/1000)+" seconds";return@setOnClickListener}
@@ -415,16 +425,25 @@ class MainActivity:Activity(){
         note(p,if(first)"Office Panel Kiosk — first setup" else "Office Panel Kiosk — settings").textSize=24f
         if(!first){
             note(p,"HA commands are paused while settings are open. Settings close after 5 minutes without touch.")
-            button(p,"Return to dashboard"){closeSettings()}
+            button(p,"Return to requested mode"){closeSettings()}
             heading(p,"Device status")
             statusView=note(p,permissionText())
             button(p,"Refresh permission status"){statusView?.text=permissionText()}
         }
+        heading(p,"Tablet")
+        val deviceName=field(p,"Device name",config.deviceName,"Office Panel or Photo Frame")
+        val choices=listOf("" to "Not selected")+PhotoApps.available(this)
+        val selected=Spinner(this).apply{
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,choices.map{it.second})
+            setSelection(choices.indexOfFirst{it.first==config.photoPackage}.coerceAtLeast(0))
+            p.addView(this)
+        }
+        if(config.photoPackage.isNotEmpty() && choices.none{it.first==config.photoPackage})note(p,"Previously selected photo app is not installed or visible.")
+        note(p,"Choose the photo slideshow app. Photos mode opens it without changing the screen power.")
+        val recoveryId=if(!config.hasMqttId)field(p,"Previous device ID (only if restoring an old installation)","","Optional 32-character ID")else null
         heading(p,"Dashboard")
         val url=field(p,"Home Assistant dashboard URL",config.url,"http://your-ha.local:8123/dashboard/office",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         note(p,"HTTP is unencrypted. Use HTTPS if your Home Assistant supports it.")
-        val daily=CheckBox(this).apply{text="Refresh daily while the display is off";isChecked=config.dailyEnabled;p.addView(this)}
-        val refresh=field(p,"Daily refresh time (HH:mm)",config.refresh,"04:30")
         val brightLabel=note(p,"Brightness: ${config.brightness}%")
         val bright=SeekBar(this).apply{max=100;progress=config.brightness.coerceIn(0,100);p.addView(this)}
         bright.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
@@ -485,11 +504,13 @@ class MainActivity:Activity(){
             if(savePending)return@button
             val target=url.text.toString().trim();val newPort=port.text.toString().trim().toIntOrNull()
             val newPin=pin.text.toString();val check=confirmPin.text.toString()
-            val r=refresh.text.toString().trim()
+            val r=config.refresh
             if(!SettingsValidation.urlOk(target)){url.error="Enter a valid HTTP(S) URL";return@button}
             if(!SettingsValidation.portOk(newPort)){port.error="Use port 1024–65535";return@button}
             if((!config.hasPin || newPin.isNotEmpty() || check.isNotEmpty()) && (!SettingsValidation.pinOk(newPin) || newPin!=check)){pin.error="PINs must match (4–12 digits)";return@button}
-            if(!SettingsValidation.refreshOk(r)){refresh.error="Use HH:mm";return@button}
+            if(deviceName.text.toString().trim().isEmpty() || deviceName.text.toString().trim().length>64){deviceName.error="Enter a name up to 64 characters";return@button}
+            val restore=recoveryId?.text?.toString()?.trim() ?: ""
+            if(restore.isNotEmpty() && !DeviceIdentity.valid(restore)){recoveryId?.error="Use the previous 32-character device ID";return@button}
             val mqttDraft=MqttSettings(mqttEnabled.isChecked,mqttHost.text.toString().trim(),mqttPort.text.toString().trim().toIntOrNull() ?: 0,
                 mqttTls.isChecked,mqttName.text.toString().trim())
             if(!mqttDraft.valid()){mqttPort.error="Check broker host and port; TLS requires manual host";return@button}
@@ -499,7 +520,7 @@ class MainActivity:Activity(){
                 (mqttDraft.enabled && !replaceMqtt && !config.hasMqttCredentials)){
                 mqttPassword.error="Enter both dedicated MQTT username and password";return@button
             }
-            val draft=SettingsDraft(target,newPort!!,r,bright.progress,daily.isChecked,httpEnabled.isChecked,mqttDraft)
+            val draft=SettingsDraft(target,newPort!!,r,bright.progress,false,httpEnabled.isChecked,mqttDraft,deviceName.text.toString().trim(),choices[selected.selectedItemPosition.coerceAtLeast(0)].first,restore)
             val oldUrl=config.url
             savePending=true;save.isEnabled=false;result.text="Saving…"
             worker.execute{
@@ -543,6 +564,17 @@ class MainActivity:Activity(){
                 runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),12)}
                     .onFailure{permissionFlow=false;ensureLock()}
             }
+        button(p,"Allow background app switching"){
+            if(Settings.canDrawOverlays(this))Toast.makeText(this,"Already allowed",Toast.LENGTH_SHORT).show()
+            else startPermission(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
+        }
+        button(p,"Allow Usage Access (verify Photos)"){
+            startPermission(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        }
+        button(p,"Allow system brightness changes"){
+            if(Settings.System.canWrite(this))Toast.makeText(this,"Already allowed",Toast.LENGTH_SHORT).show()
+            else startPermission(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:$packageName")))
+        }
         button(p,"Enable screen-off permission (Device Admin)"){
             if(dpm.isAdminActive(admin))Toast.makeText(this,"Already allowed",Toast.LENGTH_SHORT).show()
             else startPermission(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,admin).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Required to turn the physical screen off."))
@@ -574,6 +606,11 @@ class MainActivity:Activity(){
         val webPackage=runCatching{WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "Unavailable"
         return listOf(
             "Dashboard: "+dashboardState,
+            "Requested mode: "+config.desiredMode.wire,
+            "Background switching: "+if(Settings.canDrawOverlays(this))"Allowed" else "Missing",
+            "Usage Access: "+if(ModeObserver(this).allowed())"Allowed" else "Missing",
+            "System brightness: "+if(Settings.System.canWrite(this))"Allowed" else "Missing",
+
             "Device Owner: "+if(owner)"Active" else "Not active — full protection unavailable",
             "Device Admin (physical off): "+if(dpm.isAdminActive(admin))"Allowed" else "Missing",
             "Lock Task: "+when(lock){ActivityManager.LOCK_TASK_MODE_LOCKED->"Locked";ActivityManager.LOCK_TASK_MODE_PINNED->"Screen pinning only";else->"Not locked"},
@@ -594,6 +631,7 @@ class MainActivity:Activity(){
         if(config.configured && config.managed && !leaving && isInForeground)ensureLock()
         if(recovery.phase==DashboardPhase.RETRY && actualOn)scheduleRetry(1000)
         immersive()
+        if(!leaving)KioskService.instance?.requestModeRestore()
     }
     private fun temporarilyUnlock(){ if(getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_LOCKED) runCatching { stopLockTask() } }
     private fun activateKiosk(){
@@ -639,7 +677,7 @@ class MainActivity:Activity(){
         runCatching{startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
         finish()
     }
-    companion object { @Volatile var current:MainActivity?=null; private set }
+    companion object { const val OPEN_SETTINGS="com.officepanel.kiosk.OPEN_SETTINGS"; @Volatile var current:MainActivity?=null; private set }
 }
 
 /** Cookie flush may perform I/O; coalesce it off the Android UI thread. */

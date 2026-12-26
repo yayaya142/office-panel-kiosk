@@ -67,20 +67,23 @@ fun main(args:Array<String>){
     val actual=AtomicBoolean(false);val desired=AtomicBoolean(false);val bright=AtomicInteger(70)
     val reloads=AtomicInteger();val fail=AtomicBoolean(false);val calls=AtomicInteger();val resolves=AtomicInteger()
     val enabled=AtomicBoolean(true)
+    val mode=AtomicReference("Panel")
+    val replay=AtomicReference<List<MqttCommand>>(emptyList())
     fun worker()=MqttSupervisor({topics},{enabled.get()},{
         resolves.incrementAndGet();BrokerConnection(endpoint.get(),USER,PASS.toCharArray())
     },{
         mapOf("screen_on" to actual.get().toString(),"desired_on" to desired.get().toString(),
             "display_state" to if(actual.get())"on" else "off","brightness" to bright.get().toString(),
-            "battery_percent" to "75","charging" to "false","dashboard_state" to "ready")
+            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to "75","charging" to "false","dashboard_state" to "ready")
     },{cmd->
         calls.incrementAndGet()
         when(cmd.action){
             MqttAction.SCREEN->{desired.set(cmd.value=="ON");if(fail.get())MqttOutcome("wake_failed")else{actual.set(desired.get());MqttOutcome()}}
             MqttAction.BRIGHTNESS->{bright.set(cmd.value.toInt());MqttOutcome()}
             MqttAction.RELOAD->{reloads.incrementAndGet();MqttOutcome()}
+            MqttAction.MODE->{mode.set(cmd.value);MqttOutcome()}
         }
-    },{})
+    },{},afterSync={_,commands->replay.set(commands);commands})
     var supervisor:MqttSupervisor?=null
     try{
         Fixture(dir,port).use{broker->
@@ -90,11 +93,29 @@ fun main(args:Array<String>){
             finally{runCatching{unauth.close(true)}}
             println("PASS Mosquitto refuses wrong credentials")
             Observer(endpoint.get()).use{ha->
-                ha.send(topics.screenSet,"ON");ha.send(topics.brightSet,"37");ha.send(topics.reloadSet,"PRESS",true)
+                ha.send(topics.screenSet,"ON");ha.send(topics.modeSet,"Photos");ha.send(topics.brightSet,"37");ha.send(topics.reloadSet,"PRESS",true)
                 supervisor=worker().also{it.start()}
                 await("retained commands and discovery"){ha.get("screen/state")=="ON" && ha.get("brightness/state")=="37" &&
                     ha.value(topics.availability)=="online" && topics.discoveries().all{ha.value(it.topic)==it.payload}}
                 check(reloads.get()==0)
+                check(replay.get().any{it.action==MqttAction.MODE && it.value=="Photos" && it.retained})
+                check(replay.get().any{it.action==MqttAction.SCREEN && it.value=="ON" && it.retained})
+                await("retained mode"){ha.get("mode/state")=="Photos"}
+                ha.send(topics.screenSet,"OFF");await("off with mode"){ha.get("screen/state")=="OFF"}
+                ha.send(topics.modeSet,"Panel");await("mode with off"){ha.get("mode/state")=="Panel" && ha.get("screen/state")=="OFF"}
+                ha.send(topics.screenSet,"ON");await("screen on stays panel"){ha.get("screen/state")=="ON" && ha.get("mode/state")=="Panel"}
+                println("PASS retained replay barrier and mode/screen independence on broker (fixture)")
+                val second=MqttTopics("f".repeat(32),"0.4.0","Photo Frame")
+                MqttLink(second,BrokerConnection(endpoint.get(),USER,PASS.toCharArray())).use{other->
+                    other.connect()
+                    check(other.inbox.take().isEmpty())
+                    ha.send(second.modeSet,"Photos")
+                    var received:List<MqttCommand> = emptyList()
+                    await("second isolated mode"){received=other.inbox.take();received.isNotEmpty()}
+                    check(received.single().value=="Photos" && mode.get()=="Panel")
+                }
+                println("PASS second tablet topic isolation (two real clients)")
+
                 println("PASS real broker: discovery, retained screen and brightness, retained reload ignored")
                 ha.send(topics.reloadSet,"PRESS",false,0);await("reload"){reloads.get()==1}
                 ha.send(topics.screenSet,"OFF");await("off"){ha.get("screen/state")=="OFF"}
@@ -135,5 +156,5 @@ fun main(args:Array<String>){
             supervisor!!.close();await("stop"){supervisor!!.phase=="disabled"}
         }
     }finally{supervisor?.close();dir.deleteRecursively()}
-    println("7 live Mosquitto groups passed (host-only, no Android/HA)")
+    println("9 live Mosquitto groups passed (host-only, no Android/HA)")
 }

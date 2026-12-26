@@ -1,27 +1,6 @@
-=== build/previous/OfficePanelKiosk-0.2.1.apk ===
-Verifies
-Verified using v1 scheme (JAR signing): false
-Verified using v2 scheme (APK Signature Scheme v2): false
-Verified using v3 scheme (APK Signature Scheme v3): true
-Verified using v3.1 scheme (APK Signature Scheme v3.1): false
-Verified using v4 scheme (APK Signature Scheme v4): false
-Verified for SourceStamp: false
-Number of signers: 1
-Signer #1 certificate DN: CN=Office Panel Kiosk, O=Personal
-Signer #1 certificate SHA-256 digest: 616388adc8aae3b9d8665be0aaa95f23ca0ead7a1dcf2159c7d3bf7fc1f11230
-Signer #1 certificate SHA-1 digest: 2a7284e38333e36f944462e0ccb60f8d0b5e7f29
-Signer #1 certificate MD5 digest: 408febc48e5c8122e88773e029c60a81
-Signer #1 key algorithm: RSA
-Signer #1 key size (bits): 3072
-Signer #1 public key SHA-256 digest: 147bc593d6389f7e8c644f33277350394f7a6334fde130e6f5495f275575ab62
-Signer #1 public key SHA-1 digest: a8c1fe607072b61db3a98461c3201325fde75f97
-Signer #1 public key MD5 digest: c2096ca808106ec99e9e6a1920174f2a
-package: name='com.officepanel.kiosk' versionCode='3' versionName='0.2.1' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
-minSdkVersion:'28'
-targetSdkVersion:'36'
-application-label:'Office Panel Kiosk'
-ecc7a6a3b0999fded6d1fa9b3bef65143fa2d772fe2b540cc842eea6abd3ae97  build/previous/OfficePanelKiosk-0.2.1.apk
-=== build/standalone/OfficePanelKiosk-0.3.0.apk ===
+APK verification 2026-12-26 (not device install)
+
+File: OfficePanelKiosk-0.3.0.apk
 Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): false
@@ -42,9 +21,9 @@ Signer #1 public key MD5 digest: c2096ca808106ec99e9e6a1920174f2a
 package: name='com.officepanel.kiosk' versionCode='4' versionName='0.3.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
 targetSdkVersion:'36'
-application-label:'Office Panel Kiosk'
-e682a066d17348f8a2b574cac35ada62818e4554b2e93fa7af87a9d8ca558642  build/standalone/OfficePanelKiosk-0.3.0.apk
-=== build/recovery/OfficePanelKiosk-0.3.0-recovery.apk ===
+e682a066d17348f8a2b574cac35ada62818e4554b2e93fa7af87a9d8ca558642
+
+File: OfficePanelKiosk-0.4.0.apk
 Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): false
@@ -62,24 +41,30 @@ Signer #1 key size (bits): 3072
 Signer #1 public key SHA-256 digest: 147bc593d6389f7e8c644f33277350394f7a6334fde130e6f5495f275575ab62
 Signer #1 public key SHA-1 digest: a8c1fe607072b61db3a98461c3201325fde75f97
 Signer #1 public key MD5 digest: c2096ca808106ec99e9e6a1920174f2a
-package: name='com.officepanel.kiosk' versionCode='4' versionName='0.3.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.officepanel.kiosk' versionCode='5' versionName='0.4.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
 targetSdkVersion:'36'
-application-label:'Office Panel Kiosk'
-171ff720f8494dd01b6db1a402d1fdece19315bdf28ebb9718fc43c1b25b2434  build/recovery/OfficePanelKiosk-0.3.0-recovery.apk
-=== Normal variant runtime resources + manifest inspection ===
-assets/third_party/paho/about.html
-assets/third_party/paho/edl-v10
-assets/third_party/paho/epl-v20
-META-INF/services/org.eclipse.paho.client.mqttv3.spi.NetworkModuleFactory
-org/eclipse/paho/client/mqttv3/internal/nls/logcat.properties
-org/eclipse/paho/client/mqttv3/internal/nls/messages.properties
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.CHANGE_WIFI_MULTICAST_STATE" (Raw: "android.permission.CHANGE_WIFI_MULTICAST_STATE")
-        A: http://schemas.android.com/apk/res/android:allowBackup(0x01010280)=false
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".MainActivity" (Raw: ".MainActivity")
-            A: http://schemas.android.com/apk/res/android:targetActivity(0x01010202)=".MainActivity" (Raw: ".MainActivity")
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".KioskAdmin" (Raw: ".KioskAdmin")
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".BootReceiver" (Raw: ".BootReceiver")
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".KioskService" (Raw: ".KioskService")
-=== Recovery variant manifest inspection ===
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".RecoveryActivity" (Raw: ".RecoveryActivity")
+780f1b7defb3cccd21a5b98c36e56073b1ea0733cf979f2433947d25b7817633
+
+File: OfficePanelKiosk-0.3.0-rollback.apk
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: CN=Office Panel Kiosk, O=Personal
+Signer #1 certificate SHA-256 digest: 616388adc8aae3b9d8665be0aaa95f23ca0ead7a1dcf2159c7d3bf7fc1f11230
+Signer #1 certificate SHA-1 digest: 2a7284e38333e36f944462e0ccb60f8d0b5e7f29
+Signer #1 certificate MD5 digest: 408febc48e5c8122e88773e029c60a81
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 3072
+Signer #1 public key SHA-256 digest: 147bc593d6389f7e8c644f33277350394f7a6334fde130e6f5495f275575ab62
+Signer #1 public key SHA-1 digest: a8c1fe607072b61db3a98461c3201325fde75f97
+Signer #1 public key MD5 digest: c2096ca808106ec99e9e6a1920174f2a
+package: name='com.officepanel.kiosk' versionCode='6' versionName='0.3.0-rollback' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'28'
+targetSdkVersion:'36'
+bfc81b57c4c9f0109469eb88916203b1ecc69da0b683f586df9bf590ac209457

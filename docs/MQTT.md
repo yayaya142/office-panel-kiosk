@@ -1,75 +1,83 @@
-# Office Panel Kiosk 0.3.0 — MQTT / Home Assistant contract
-Status: validation candidate, not deployment-ready. No real tablet or HA connection performed. MQTT is the application control plane; HA owns automation. HTTP diagnostics are off by default and read-only when explicitly enabled.
+# MQTT contract — 0.4.0
 
-## Setup (user/HA agent does this; no HA configuration altered by the app)
-1. Use the existing Mosquitto broker in HA, with MQTT integration and default discovery prefix `homeassistant` plus default HA birth message `homeassistant/status = online`. Do not expose the broker to the internet. Create a dedicated least-privilege MQTT account in the broker setup, not an HA long-lived access token. The separate HA agent is responsible for making any authorized broker/HA changes.
-2. In the app's PIN-protected settings, enable MQTT, set broker port (1883 default), enter dedicated username + password, save. Leave broker host empty for automatic HA discovery. Both credentials are required on initial setup/change; blank both keeps existing encrypted credentials. The username and password are encrypted together using AES-256-GCM with a random IV and a non-exportable AndroidKeyStore key; ciphertext in app-private preferences, no credentials in logs, API or source. Key invalidation requires reentering both values. Do not share exported app data or diagnostic secrets.
-3. Auto mode scans Android NSD `_home-assistant._tcp.` for 5 s, then resolves the selected instance (max 5 s). Only a directly attached private address is accepted in auto mode. Ignores the HTTP port advertised by HA — MQTT port is configured separately. A Wi-Fi multicast lock is held only during scan/resolve. If exactly one HA instance is found it remembers its service name (identity is advisory, not cryptographic). On failure/naming ambiguity use the preferred service-name field or manually enter a trusted private host/IP. No automatic credential spray to multiple services. Discovery reruns on reconnect, resolving changed IP. If HA renames its advertisement, clear/change preferred name intentionally. Manual hostname DNS is resolved again on reconnect; a literal HA IP cannot follow HA IP changes. Auto discovery may fail across VLANs, multicast-blocked Wi-Fi, disabled Zeroconf, or scoped IPv6-only results.
-4. Plain MQTT (default 1883) sends credentials and traffic unencrypted on the network. Encryption at rest is not transport security. mDNS announcements are not authenticated. Use only a trusted isolated LAN; if untrusted, enable TLS with a manually entered hostname (e.g. certificate name), proper broker TLS port and a trusted certificate. No insecure TLS option, no self-signed trust bypass. Hostname verification enabled. Private DNS/IP only for manual configuration, no public broker. TLS connection and Android Keystore still need device tests.
-5. Verify the protected status shows MQTT online. HA will discover one device automatically under Settings > Devices & services > MQTT. The device ID is random 32 hex chars stored with app data; copied from settings. It survives signed update and reboot, not uninstall/clear/reset. Entity IDs are proposed by HA and can be renamed; rely on device/unique IDs, not hardcoded HA entity IDs. No tablet IP required.
+MQTT is the remote control plane. HA owns all schedules, presence, alarm, guests and charger automation. This app does not change HA. Use an existing private Mosquitto broker. No tablet IP is needed. Leave broker host blank for Android NSD discovery of `_home-assistant._tcp`, which remembers a unique HA service name; specify a private hostname/IP manually when needed. TLS requires a manual hostname and a trusted certificate (no bypass). Port defaults to 1883; plaintext includes credentials on the wire. Do not expose broker/diagnostics to the internet. Use dedicated credentials per tablet and a trusted LAN. Credentials are entered in PIN settings, encrypted with AndroidKeyStore; password field is blank on subsequent opens, never revealed in logs/settings.
 
-## Exact topics and entities
-Let `ID` be the 32-hex device ID; `T = office_panel/ID`. Discovery config per entity: `homeassistant/<component>/office_panel_ID/<key>/config`, QoS 1 retained. Shared device identifiers = `office_panel_ID`; unique IDs = `office_panel_ID_<key>`. Discovery initially publishes 10 entities, 7 requested and 3 diagnostics:
-| HA entity (key) | Component | Command topic | state topic | Payload |
+## Device identity and migration
+One package `com.officepanel.kiosk`, one installed instance per Android user. Name each installation (e.g. Office Panel / Photo Frame). Device name is a label, not ID. On upgrade the existing persisted 32-hex MQTT ID stays unchanged. New installations derive a 32-hex ID from a namespaced SHA-256 digest of Android's app-signing/user/device-scoped ANDROID_ID, falling back to random persisted UUID if unavailable. Stable across usual updates/IP changes and same-key reinstall with unchanged Android ID. OS reset, different user/signature or Android ID change may change ID; an old pre-0.4 random ID will not be derivable after uninstall. Copy MQTT device ID from protected settings before reinstall; import that ID on **first setup only**, before service starts. Keep the two IDs distinct. Do not reuse another tablet's ID. This preserves HA entity unique IDs; a registry display name manually overridden in HA may need manual renaming. Reinstall still loses local settings, credentials and WebView login. No cloud identity.
+
+Let `R = office_panel/<32 lowercase hexadecimal ID>`. Discovery unique ID is `office_panel_<ID>_<key>`; device identifier `office_panel_<ID>`. MQTT client ID is per-device, no IP dependency. Use example values only. Every table topic beginning `R/` expands literally as above.
+
+## Commands (HA -> tablet)
+| Topic | Payload (case-sensitive UTF-8) | Retain | QoS |
+|---|---|---|---|
+| R/mode/set | Panel or Photos | yes | 1 |
+| R/screen/set | ON or OFF | yes | 1 |
+| R/brightness/set | integer 0–100 (also decimal with all-zero fractional part, e.g. 50.0) | yes | 1 |
+| R/reload/set | PRESS | **no** | 0 (Discovery); 1 also accepted |
+| homeassistant/status | online | HA birth convention | HA-controlled |
+| R/sync | random 32-hex nonce | **no** | 1 |
+
+Never send a retained reload or sync. Retained reload replay is ignored; MQTT 3.1.1 does not expose publisher retain flag on live delivery, so a live incorrectly retained PRESS can still execute once. Set all three desired targets retained. Invalid commands are rejected without acting; `error/state` = invalid_command. Commands are bounded/coalesced to latest target, not a historical queue. A reload requires existing panel WebView; it may be deferred while screen off, and never launches Panel as a side effect. An accepted reload is not proof the page finished loading; observe dashboard/state.
+
+## State/status (tablet -> HA)
+All below published retained QoS 1 on connect, HA birth, changes, and ~60-second full refresh. Actual state is sampled, not the command echoed. `None` is the literal unknown payload for number/switch/select/binary sensor. On disconnect, availability becomes offline; do not treat stale retained state as live.
+
+| Topic | Payload |
+|---|---|
+| R/availability | online / offline (offline Last Will, retained QoS 1; graceful disconnect also publishes offline) |
+| R/mode/select_state | Panel / Photos / None (HA select actual state) |
+| R/mode/state | Panel / Photos / unknown (actual mode sensor) |
+| R/mode/desired | Panel / Photos (stored target) |
+| R/mode/reason | none / screen_off / keyguard_locked / usage_access_required / usage_events_unavailable / foreground_unverified / other_app_or_settings |
+| R/screen/state | ON / OFF / None (interactive + physical display state; ambiguous incl. Doze = None) |
+| R/screen/desired | ON / OFF (stored target) |
+| R/display/state | on / off / doze / other (Android display observation) |
+| R/brightness/state | 0–100 integer read back from Android manual global setting; None if not verifiable (permission/adaptive brightness/error) |
+| R/battery/state | integer percent 0–100 / None |
+| R/charging/state | ON / OFF (external power attached, not charge current) |
+| R/dashboard/state | current WebView state, see API.md; includes login_required; unavailable when no Activity |
+| R/version/state | installed app version |
+| R/error/state | none or semicolon-separated safe error codes, e.g. screen:device_admin_required; mode:activity_not_confirmed; brightness:write_settings_required; power:mqtt_sync_timeout |
+
+Brightness 0 maps to minimum nonzero setting (not power off); rounding can yield 1% readback. The global setting is **not** a physical light measurement or guarantee that a photo app hasn't overridden it. Panel can use a local window brightness fallback, but the MQTT value is unknown without system-setting access. Disable adaptive brightness manually for cross-app brightness. The photo mode is verified using UsageEvents; it confirms the selected app's reported resumed activity, not slideshow content, nor foreground when the display is off, keyguard is locked or evidence is absent. Panel needs own resumed/focused activity; a PIN/settings or other app is unknown. For unknown inspect mode/reason, not mode/desired. Error codes are sanitized; no URLs/passwords.
+
+## Discovery (tablet publishes; retain yes, QoS 1)
+Exact path: `homeassistant/<component>/office_panel_<ID>/<key>/config`. All configs link to R/availability and same device.
+
+| component | key | HA entity | state | command |
 |---|---|---|---|---|
-| Screen (screen) | switch | T/screen/set | T/screen/state | ON/OFF; None if physical state uncertain |
-| Brightness (brightness) | number | T/brightness/set | T/brightness/state | integer 0–100, accepts 40.0, step 1 |
-| Reload dashboard (reload) | button | T/reload/set | none | PRESS |
-| Battery (battery) | sensor | none | T/battery/state | 0–100 or None |
-| Charging (charging) | binary_sensor | none | T/charging/state | ON/OFF |
-| Dashboard state (dashboard) | sensor | none | T/dashboard/state | idle/loading/ready/login_required/retrying/unavailable |
-| Version (version) | sensor | none | T/version/state | installed app version |
-| Desired screen (desired) | sensor | none | T/screen/desired | ON/OFF (accepted local desired) |
-| Physical display state (display) | sensor | none | T/display/state | on/off/doze/other |
-| Last command error (error) | sensor | none | T/error/state | none, invalid_command, or action:error |
+| select | mode | Mode (Panel / Photos) | mode/select_state | mode/set |
+| sensor | actual_mode | Actual mode | mode/state | — |
+| switch | screen | Screen | screen/state | screen/set |
+| number | brightness | Brightness (%) | brightness/state | brightness/set |
+| button | reload | Reload dashboard | — | reload/set |
+| sensor | battery | Battery (%) | battery/state | — |
+| binary_sensor | charging | Charging | charging/state | — |
+| sensor | dashboard | Dashboard state | dashboard/state | — |
+| sensor | version | Version | version/state | — |
+| sensor | desired | Desired screen | screen/desired | — |
+| sensor | display | Physical display state | display/state | — |
+| sensor | error | Last command error | error/state | — |
 
-The switch is **not optimistic**. Screen ON only if actual interactive display ON; OFF only when actual noninteractive STATE_OFF; otherwise None (unknown). A successful wake requires foreground dashboard/activity and unlocked keyguard; a wake may leave display ON but command fail, in which case actual switch state ON plus screen:screen_transition_not_confirmed are both reported. Brightness is the accepted per-window setting, not a measured backlight reading; 0 maps to min 1% physical. If no activity, saved brightness applies next time. Charging indicates external power, not battery current. dashboard_state ready is not proof of HA websocket authentication; see API.md.
+Names and unique IDs are generated; HA entity IDs depend on registry and prior user names. Select/switch/number are not optimistic. Existing ten discovery unique IDs preserved, two new entities. Availability is integrated into each entity, not a separate sensor. Rediscovery on HA birth `online`. No HA automations are installed by the app.
 
-## Delivery and synchronization
-- HA publishes Screen and Brightness command topics with retain=true, QoS 1, as specified by discovery. Retained messages are the latest requested targets, replayed after reconnect. Local accepted desired/brightness persist synchronously; the device also publishes both retained state topics. Device never writes its own command topics, avoiding feedback loops. If broker lacks retained command (fresh broker, purge), local desired/settings remain authoritative until new command. Retained commands already persisted survive ordinary tablet reboot; retained command persistence across Mosquitto restart requires its own persistence configuration (HA agent verifies). Replaying unchanged retained OFF during an existing temporary manual grace leaves grace intact; actual screen and desired still reported separately.
-- Reload is QoS 0, retain=false, transient. The subscriber ignores retained replay even if accidentally set on broker. MQTT 3.1.1 does not mark a live publication retained to existing subscribers, so a misconfigured external sender can still cause a single live reload; do not publish retained PRESS; clear stale retained button with zero-length retained message if needed. No queue of missed reloads, manual reload refers to currently running activity. Multiple rapid target updates coalesce to latest per control; reload coalesces to one pending request.
-- QoS 1 means at-least-once, not exactly-once; screen/brightness commands are idempotent. While PIN maintenance or existing screen operation conflicts, target writes are retried with latest-value coalescing (no stale historical queue); reload is rejected, not deferred. If permission/OS action fails, publish observed state and error, not optimistic request. Failure retained in error/state until success for same action; examples screen:device_admin_required, screen:screen_transition_not_confirmed, brightness:persistence_failed, reload:reload_in_progress. User may need to correct permissions and retry. No secret/payload exception details. HTTP diagnostics do not mutate anything. HA owns presence/timing; offline delivery not a substitute for HA decision.
-- Publish all discovery/config and snapshot on connect and on default HA birth online. Availability topic T/availability = retained online after setup; LWT retained offline at QoS 1 on abrupt client disconnect, graceful stop publishes offline before DISCONNECT. Broker-wide crash can temporarily leave stale retained online (broker cannot run Will while down); reconnect reannounces, don't assume availability means physical response. State changes sampled ~1 s, published on change, after command, and full every 60 s. Error/state and actual observed states immediately after each command attempt (same-state acknowledgments republished).
-- MQTT 3.1.1, clean session, in-memory Paho persistence, keepalive 20 s, connect timeout 6 s, action/publish waits bounded. Retry 2,4,8,16,32,60 s capped; new network/config can accelerate; fresh connect resolves endpoint again. No server or push cloud needed. Existing foreground service/wake locks remain. Android background/Doze restrictions still apply; MQTT cannot wake a tablet whose process/network is suspended by Android.
-- HTTP GET /api/v1/status retained for optional Bearer-authenticated diagnosis only (read-only; writes return 405 diagnostics_read_only). Both MQTT and HTTP disabled until opt-in on fresh install; upgrading from 0.2.x intentionally disables HTTP if no new flag stored. Do not point HA automation at old HTTP endpoint.
+## Synchronization and power
+On reconnect subscribe to command topics, birth and own sync topic. Publish fresh random marker on own sync topic and wait up to six seconds for its non-retained echo before consuming replayed targets (tested on local Mosquitto; MQTT itself has no universal end-of-retained signal). The broker account needs read AND write on R/sync. On replay, retained command wins over persisted target; missing retained mode/brightness fall back to saved target. For normal reconnect missing retained screen may fall back to saved target, except power guard below. Apply OFF before mode/brightness and ON after, to avoid a mode request waking a dark display. Later commands process independently. OFF uses Device Admin lockNow; ON physical wake on API 28–32; verify physical result up to 3s, then report actual and error. ON does not directly select Panel. Changes to mode when off/locked save the target and defer launch until interactive and unlocked (unknown + reason), preserving screen independence. When interactive, start target Activity and verify up to 4s; may fail if background launch blocked. An already confirmed target is not relaunched. HA can retry mode after error; no household policy.
 
-## Example ACL (illustrative, not applied)
-For a dedicated account with device ID substituted, grant:
-```text
-topic read homeassistant/status
-topic write homeassistant/+/office_panel_ID/+/config
-topic read office_panel/ID/screen/set
-topic read office_panel/ID/brightness/set
-topic read office_panel/ID/reload/set
-topic write office_panel/ID/screen/state
-topic write office_panel/ID/screen/desired
-topic write office_panel/ID/brightness/state
-topic write office_panel/ID/battery/state
-topic write office_panel/ID/charging/state
-topic write office_panel/ID/dashboard/state
-topic write office_panel/ID/version/state
-topic write office_panel/ID/display/state
-topic write office_panel/ID/error/state
-topic write office_panel/ID/availability
+On charger connection force new MQTT session and generation; reject old sync/old OFF. Block automatic OFF and wait up to 60 seconds for current screen command. Never use saved OFF on this guarded reconnect, including startup while plugged in. If no correct screen command comes, keep guard blocked; no app-initiated OFF; report power:retained_screen_missing or power:mqtt_sync_timeout once connected. A fresh valid screen command releases guard, even after timeout; timeout error remains visible for that power cycle. Android or external app can still time out/power off itself, and if screen never woke this logic does not force a wake. Charge toggling is HA policy; no app timer performs it. Keep screen awake in Fotoo's own settings, and configure no secure keyguard only if acceptable. No 120-second manual grace/automatic OFF in Photos or unknown mode. In verified Panel only, legacy automatic sleep after locally observed manual interaction (120 seconds), power wake (15 seconds) is gated by desired OFF and synchronization. External-app touch is not monitored. The app no longer has daily reload schedule.
+
+## ACL example (configure yourself; not applied)
+For each dedicated tablet account, grant read/write to its own R/# for simplicity, or narrow read to command topics + sync and write to state/availability + sync. Grant read homeassistant/status and write to its exact discovery paths `homeassistant/+/office_panel_<ID>/+/config`. HA account separately reads discovery/state and writes desired commands/birth. Never give one tablet credentials for another's topics. For first-install ACL use copied ID. Avoid wildcard publish rights if possible. If using example ID, replace it with the tablet's actual copied ID.
+
+Example HA actions in YAML (replace placeholder entity IDs):
+```yaml
+- action: select.select_option
+  target:
+    entity_id: select.photo_frame_mode
+  data:
+    option: Photos
+- action: switch.turn_on
+  target:
+    entity_id: switch.photo_frame_screen
 ```
-HA/controller needs appropriate independent access; exact Mosquitto addon ACL mechanism is configuration-dependent. Never use admin credentials. For two devices use separate account and ID. Use the normal discovered switch/number/button services in HA (not HTTP IP). Do not override broker config unless authorized.
-
-## Physical acceptance (separate approval, no test result implied)
-Run host tests: `./scripts/test-core.sh`, `./scripts/test-mqtt.sh` (requires Mosquitto and mosquitto_passwd; starts its own local authenticated broker). For real tablet use authorized network client that can publish/subscribe this device's topics (not the app's write-only ACL). Install optional Python client locally: `python3 -m pip install 'paho-mqtt>=2,<3'`. Use trusted broker and a test account:
-```bash
-python3 scripts/mqtt-acceptance.py BROKER ID --cycles 50 --confirm-screen-control
-python3 scripts/mqtt-acceptance.py BROKER ID --long-off-hours 8 --expect-power charging --confirm-screen-control
-python3 scripts/mqtt-acceptance.py BROKER ID --long-off-hours 8 --expect-power battery --confirm-screen-control
-python3 scripts/mqtt-acceptance.py BROKER ID --probe-on --confirm-screen-control
-```
-No command polling during the 8h wait; observe telemetry passively. Command latency from controller publish to fresh actual/desired/display confirmation; require <=3 s wake and confirm visually. Power source verified start/end; keep unchanged throughout. If offline the retained ON can be queued; measure full recovery delay separately. Disconnect/reconnect Wi-Fi, change tablet DHCP IP (not HA configuration), change broker IP on disposable test network / controlled physical HA only with separate approval, restart HA MQTT integration/broker, reboot tablet (separate approvals). Record availability, time to reappear, same IDs, last retained desired/brightness, no repeated reload, command success/actual state and login. Test wrong creds / multi-HA / TLS invalid certificate / manual fallback on disposable environment first. No physical SM-T290, HA, encryption/NSD on Android or 8-hour result available yet.
-
-## References
-- https://contributors.home-assistant.io/core/internals/instance-discovery/
-- https://www.home-assistant.io/integrations/mqtt/
-- https://www.home-assistant.io/integrations/switch.mqtt/
-- https://www.home-assistant.io/integrations/number.mqtt/
-- https://www.home-assistant.io/integrations/button.mqtt/
-- https://developer.android.com/develop/connectivity/wifi/use-nsd
-- https://developer.android.com/privacy-and-security/keystore
-- https://github.com/eclipse-paho/paho.mqtt.java (Paho Java client 1.2.5; official artifact checksum pinned in scripts/mqtt-dependency.sh)
+Mode alone doesn't turn the screen on; command ON explicitly when needed. To observe result subscribe to actual mode, screen and error, with availability. For retained replay tests use isolated broker (see TESTING). No HA changes were made.

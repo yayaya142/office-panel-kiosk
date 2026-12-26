@@ -217,12 +217,12 @@ fun main(){
     }
     checkCase("MQTT discoveries one stable device, retained desired vs actual, nonretained reload"){
         val t=MqttTopics("a".repeat(32),"0.3.0")
-        val d=t.discoveries();check(d.size==10 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
+        val d=t.discoveries();check(d.size==12 && d.all{it.retain && it.qos==1 && it.payload.contains("office_panel_"+t.id)})
         val sw=d.first{it.topic.contains("/switch/")};check(sw.payload.contains(""""optimistic":false""") && sw.payload.contains(""""retain":true""") && sw.payload.contains(t.screenSet))
         val reload=d.first{it.topic.contains("/button/")};check(reload.payload.contains(""""retain":false""") && reload.payload.contains(""""qos":0"""))
         val state=t.state(mapOf("screen_on" to "true","desired_on" to "false","display_state" to "on","brightness" to "42"),"lock_failed").associate{it.topic to it.payload}
         check(state[t.root+"/screen/state"]=="ON" && state[t.root+"/screen/desired"]=="OFF" && state[t.root+"/error/state"]=="lock_failed")
-        check(t.state(mapOf("screen_on" to "false","display_state" to "doze"),"none").first().payload=="None")
+        check(t.state(mapOf("screen_on" to "false","display_state" to "doze"),"none").first{it.topic.endsWith("/screen/state")}.payload=="None")
     }
     checkCase("MQTT command exact schema, bounded mailbox, retained reload rejected"){
         val t=MqttTopics("b".repeat(32),"0.3.0");val i=MqttInbox(t)
@@ -236,6 +236,48 @@ fun main(){
         i.receive(t.screenSet,"ON".toByteArray(),false);i.retry(commands.last());check(i.take().single().value=="ON")
         i.receive(t.birth,"online".toByteArray(),false);check(i.birth() && !i.birth())
         i.receive(t.brightSet,ByteArray(1000),false);check(i.invalid() && !i.invalid())
+    }
+    checkCase("stable Android-scoped identity and two isolated topic roots"){
+        val a=DeviceIdentity.fromAndroidId("fixture-a");val b=DeviceIdentity.fromAndroidId("fixture-b")
+        check(DeviceIdentity.valid(a) && a==DeviceIdentity.fromAndroidId("fixture-a") && a!=b)
+        val office=MqttTopics(a,"0.4.0","Office Panel");val frame=MqttTopics(b,"0.4.0","Photo Frame")
+        check(office.root!=frame.root && office.discoveries().none{p->frame.discoveries().any{it.topic==p.topic}})
+        check(office.discoveries().all{it.payload.contains("Office Panel")} && frame.discoveries().all{it.payload.contains("Photo Frame")})
+    }
+    checkCase("charger sync blocks stale OFF, expires in 60s, rejects stale generation"){
+        val p=PowerSync(0);check(p.blocked)
+        check(p.synchronized(0,false) && !p.blocked)
+        p.charger(1000);check(p.blocked && p.requireFresh)
+        check(!p.synchronized(0,true) && p.blocked)
+        p.tick(60999);check(p.error=="none")
+        p.tick(61000);check(p.error=="mqtt_sync_timeout" && p.blocked)
+        check(p.synchronized(p.generation,false) && p.blocked)
+        check(p.synchronized(p.generation,true) && !p.blocked && p.error=="mqtt_sync_timeout")
+        p.freshScreen(true);check(p.error=="none")
+        p.charger(100000);check(p.synchronized(p.generation,false) && p.error=="retained_screen_missing" && p.blocked)
+    }
+    checkCase("mode and screen targets independent; reconciliation never replays stale OFF"){
+        val off=MqttCommand(MqttAction.SCREEN,"OFF",true)
+        val photos=MqttCommand(MqttAction.MODE,"Photos",true)
+        val on=MqttCommand(MqttAction.SCREEN,"ON",true)
+        val skipped=reconcileTargets(listOf(photos),false,false,DisplayMode.PANEL,70)
+        check(skipped.none{it.action==MqttAction.SCREEN} && skipped.first()==photos)
+        check(reconcileTargets(listOf(photos,off),true,true,DisplayMode.PANEL,70).first()==off)
+        check(reconcileTargets(listOf(on,photos),true,false,DisplayMode.PANEL,70).last()==on)
+        check(reconcileTargets(emptyList(),true,false,DisplayMode.PHOTOS,42).map{it.value}==listOf("OFF","Photos","42"))
+        check(!allowAutomaticOff(DisplayMode.PHOTOS,"Photos",false))
+        check(!allowAutomaticOff(DisplayMode.PANEL,"Photos",false))
+        check(!allowAutomaticOff(DisplayMode.PANEL,"unknown",false))
+        check(!allowAutomaticOff(DisplayMode.PANEL,"Panel",true))
+        check(allowAutomaticOff(DisplayMode.PANEL,"Panel",false))
+    }
+    checkCase("MQTT mode grammar and unknown state separate from desired"){
+        val t=MqttTopics("e".repeat(32),"0.4.0")
+        check(t.command(t.modeSet,"Photos",true)?.action==MqttAction.MODE)
+        check(t.command(t.modeSet,"Panel",false)?.value=="Panel")
+        check(t.command(t.modeSet,"com.other.app",false)==null)
+        val s=t.state(mapOf("actual_mode" to "unknown","desired_mode" to "Photos","mode_reason" to "screen_off"),"none").associate{it.topic to it.payload}
+        check(s[t.root+"/mode/state"]=="unknown" && s[t.root+"/mode/select_state"]=="None" && s[t.root+"/mode/desired"]=="Photos" && s[t.root+"/mode/reason"]=="screen_off")
     }
     println("$count test groups passed")
 }

@@ -17,6 +17,7 @@ data class PinCredential(val salt:String,val hash:String){
 }
 
 class Config(context:Context) {
+    private val app=context.applicationContext
     private val p:SharedPreferences=context.getSharedPreferences("kiosk",Context.MODE_PRIVATE)
     var url:String get()=p.getString("url","")!!; set(v){p.edit().putString("url",v).apply()}
     var port:Int get()=p.getInt("port",2324); set(v){p.edit().putInt("port",v).apply()}
@@ -43,8 +44,20 @@ class Config(context:Context) {
         p.getInt("mqtt_port",1883),p.getBoolean("mqtt_tls",false),p.getString("mqtt_nsd_name","")!!)
     val hasMqttCredentials get()=p.getString("mqtt_secret",null)!=null
     fun mqttCredentials():MqttCredentials=MqttVault.open(p.getString("mqtt_secret",null) ?: error("credentials_missing"))
+    val deviceName get()=p.getString("device_name","Office Panel")!!
+    val photoPackage get()=p.getString("photo_package","")!!
+    val desiredMode get()=DisplayMode.parse(p.getString("desired_mode","Panel")!!) ?: DisplayMode.PANEL
+    fun persistMode(mode:DisplayMode):Boolean=synchronized(lock){
+        val before=desiredMode
+        if(before==mode)true else if(p.edit().putString("desired_mode",mode.wire).commit())true
+        else{p.edit().putString("desired_mode",before.wire).apply();false}
+    }
+    val hasMqttId get()=p.contains("mqtt_id")
     val mqttId:String get()=synchronized(lock){
-        p.getString("mqtt_id",null) ?: java.util.UUID.randomUUID().toString().replace("-","").also{
+        p.getString("mqtt_id",null) ?: (
+            android.provider.Settings.Secure.getString(app.contentResolver,android.provider.Settings.Secure.ANDROID_ID)
+                ?.takeIf{it.isNotBlank() && it!="9774d56d682e549c"}?.let(DeviceIdentity::fromAndroidId)
+                ?: java.util.UUID.randomUUID().toString().replace("-","")).also{
             check(p.edit().putString("mqtt_id",it).commit())
         }
     }
@@ -69,7 +82,8 @@ class Config(context:Context) {
         require(SettingsValidation.valid(draft) && (hasPin || pin!=null))
         require(!draft.mqtt.enabled || hasMqttCredentials || encryptedMqtt!=null)
         val keys=mutableListOf("url","port","refresh","brightness","daily_enabled","enabled","http_enabled",
-            "mqtt_enabled","mqtt_host","mqtt_port","mqtt_tls","mqtt_nsd_name")
+            "mqtt_enabled","mqtt_host","mqtt_port","mqtt_tls","mqtt_nsd_name","device_name","photo_package")
+        if(!hasMqttId && draft.recoveryId.isNotEmpty())keys.add("mqtt_id")
         if(encryptedMqtt!=null)keys.add("mqtt_secret")
         if(pin!=null)keys.addAll(listOf("pin_salt","pin_hash","pin_attempts","pin_until"))
         val previous=p.all.filterKeys{it in keys}
@@ -78,7 +92,8 @@ class Config(context:Context) {
             .putBoolean("daily_enabled",draft.dailyEnabled).putBoolean("enabled",true)
             .putBoolean("http_enabled",draft.httpEnabled).putBoolean("mqtt_enabled",draft.mqtt.enabled)
             .putString("mqtt_host",draft.mqtt.host).putInt("mqtt_port",draft.mqtt.port).putBoolean("mqtt_tls",draft.mqtt.tls)
-            .putString("mqtt_nsd_name",draft.mqtt.serviceName)
+            .putString("mqtt_nsd_name",draft.mqtt.serviceName).putString("device_name",draft.deviceName).putString("photo_package",draft.photoPackage)
+        if(!hasMqttId && draft.recoveryId.isNotEmpty())edit.putString("mqtt_id",draft.recoveryId)
         if(encryptedMqtt!=null)edit.putString("mqtt_secret",encryptedMqtt)
         if(pin!=null)edit.putString("pin_salt",pin.salt).putString("pin_hash",pin.hash).remove("pin_attempts").remove("pin_until")
         if(edit.commit())true

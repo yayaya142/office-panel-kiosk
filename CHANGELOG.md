@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-26
+- Two independent named MQTT tablets, stable scoped identity for fresh installs and legacy ID migration.
+- Panel/Photos target with selected installed launcher app, actual verification and unknown reasons. No Device Owner needed for attempted background launch, manual overlay/usage access required.
+- Independent wake/lock and mode; defer off-screen mode launch, suppress legacy auto-off outside verified Panel.
+- Charger synchronization generation/60-second timeout, retained replay barrier, no stale OFF fallback; remove local refresh schedule.
+- Global manual brightness readback, new permissions, updated MQTT contract and physical acceptance plan.
+- Signed update and compatibility rollback; host tests only, physical validation pending.
+
+
 ## 0.3.0 — 2026-12-26 — outgoing MQTT control
 - Eclipse Paho Java, bounded MQTT worker, authenticated auto HA NSD/manual private host, optional TLS, encrypted AndroidKeyStore credentials, durable device ID.
 - HA Discovery (one device / 10 entities), actual-screen/error confirmations, retained target commands and telemetry, transient reload, birth/will availability, reconnect with rediscovery and network transitions.

@@ -1,4 +1,4 @@
-# Local HTTP diagnostic API — v1 (0.3.0)
+# Local HTTP diagnostic API — v1 (0.4.0)
 **MQTT is the only remote control plane. See [MQTT.md](MQTT.md).** HTTP is explicitly opt-in, disabled by default even when upgrading an old installation without the new flag. No reserved tablet IP is needed for HA. When enabled the API accepts only directly attached private LAN or loopback; no port forwarding, reverse proxy or public internet exposure. HTTP remains plaintext.
 
 Base `http://<tablet-lan-ip>:2324/api/v1` (configurable port). Every request requires `Authorization: Bearer <device-token>` (43-char random base64url token, view/rotate within PIN settings; no token in URL or logs). HTTP 1.1 Host required; one request per connection, strict parser, no chunked framing. Only GET /status with empty body returns 200. Former POST screen/on, screen/off, reload, brightness routes return 405 diagnostics_read_only for authorized callers. Use MQTT for all control.
@@ -15,11 +15,18 @@ curl --fail-with-body -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" http://192.16
   "dashboard_loaded": true,
   "battery_percent": 92,
   "charging": true,
-  "device_owner": true,
-  "lock_task_active": true,
-  "version": "0.3.0",
+  "device_owner": false,
+  "lock_task_active": false,
+  "version": "0.4.0",
   "uptime_seconds": 3600,
   "brightness": 70,
+  "brightness_actual": "70",
+  "brightness_error": "none",
+  "actual_mode": "Panel",
+  "desired_mode": "Panel",
+  "mode_error": "none",
+  "mode_reason": "none",
+  "power_error": "none",
   "api_listening": true,
   "http_enabled": true,
   "mqtt_state": "online",
@@ -52,18 +59,18 @@ curl --fail-with-body -H "Authorization: Bearer $DIAGNOSTIC_TOKEN" http://192.16
 - retrying: main document or renderer failure; a retry is scheduled or deferred until screen wakes.
 - unavailable: no Activity, e.g. receiver-only after non-owner boot.
 
-For backward compatibility dashboard_loaded can be true while login_required. API clients should distinguish by dashboard_state. Notify the user (if sustained) rather than repeatedly sending reload. The scheduled daily refresh skips login_required. Manual reload remains available. Real HA login flow still needs Android runtime testing.
+For backward compatibility dashboard_loaded can be true while login_required. API clients should distinguish by dashboard_state. Notify the user (if sustained) rather than repeatedly sending reload. Daily refresh is now controlled by HA. Manual reload remains available. Real HA login flow still needs Android runtime testing.
 
 ## Manual grace / physical power policy
 manual_grace_seconds is the ceiling of remaining monotonic time until the **next automatic-off attempt**, not necessarily time since manual touch. Only used when desired_on=false and an actual on/wake or failed off needs correction. No deadline or expired deadline yields 0; it cannot prove actual off.
 - Startup/service restart observes an already-on screen with desired off: 15 s from observation. A screen-on transition associated with ACTION_POWER_CONNECTED within 5 s before or after wake: 15 s from wake, unless the app has received touch since wake. Other observed wake (including physical power button): 120 s. Cause is heuristic; Android does not supply the exact wake cause to this app.
 - Touch DOWN/MOVE/UP delivered to MainActivity with actual on and desired off resets to 120 s from the last touch. Touch outside the app and hardware button events are not observed directly. Duplicate screen broadcasts do not extend it. Touch takes precedence over charger association.
-- Explicit accepted MQTT OFF cancels grace and tries lockNow immediately; it does not wait 15/120 s. Rejected commands do not change desired or grace. MQTT ON sets desired on, clears the deadline; automatic off stops. Actual screen off clears deadline. If an off attempt fails or actual off is not observed, retries after 10, 20, 40 then up to 60 s (time included in this field).
+- Explicit accepted MQTT OFF cancels grace and tries lockNow immediately; it does not wait 15/120 s. Malformed or maintenance-rejected commands do not change desired; a valid command may persist its target even when the OS action fails. MQTT ON sets desired on, clears the deadline; automatic off stops. Actual screen off clears deadline. If an off attempt fails or actual off is not observed, retries after 10, 20, 40 then up to 60 s (time included in this field).
 - Watchdog checks every ~1 s on / ~2 s off when scheduled; no real-time guarantee. Automatic off waits while a command, screen test, or PIN maintenance is active. Timer can be 0 while maintenance suspends action. Maintenance is independent: max 300 s from last settings interaction; see maintenance_remaining_seconds. Active Device Admin, running service and working OS are required for physical off.
 
 ## Persistence and boot
-Accepted desired_on is synchronously persisted before the OS action; defaults to true on fresh install. The brightness setting (default 70) is also synchronously persisted before reporting command success/state as of 0.2.1, with persistence_failed if commit fails. Both survive ordinary reboot/update in the same app data, not uninstall/clear/reset. Brightness applies to the kiosk window when present, not to Android globally; if Activity is absent it is applied on next creation. 0 is mapped to a minimum of 1% physical window brightness.
-BootReceiver attempts to start control after BOOT_COMPLETED (normal credential-encrypted storage; user may need to unlock first). Only active/managed Device Owner also automatically starts dashboard/HOME. No forced screen on at boot solely because desired_on=true. If OS/launcher comes up on, desired=true keeps kiosk window on; if actual off, it waits for an explicit ON, retained ON replay or physical wake. If desired=false and initial observed screen on, automatic off is attempted after 15 s (unless touched/maintenance), not during bootloader. Actual and desired can differ. Non-owner boot may start service without dashboard; background start restrictions can prevent a remote ON bringing it forward. HA uses the retained MQTT command/state contract and availability instead of the tablet IP. Do not assume an unavailable device or missing confirmation succeeded. No physical reboot or battery/Doze reliability proof yet.
+Accepted desired_on, desired_mode and brightness are synchronously persisted before OS action (defaults ON, Panel, 70). They survive normal reboot/update in the same app data, not uninstall/clear/reset. MQTT retained commands override saved fallback at replay. Brightness uses the manual global setting with WRITE_SETTINGS and verifies readback; Panel window fallback does not verify global brightness. See MQTT.md for charger guard and mode/screen independence.
+BootReceiver requests service after BOOT_COMPLETED (credential-encrypted storage, first unlock may be required). No owner or HOME change for 0.4.0 trial. Android may block background launch or secure keyguard dismissal. If display is off, mode launch is deferred; if charger is connected guard prevents saved OFF before a fresh screen command. MQTT actual/availability and error report outcome. No physical boot or Doze proof yet.
 
 ## Diagnostics errors
 | Code | Meaning |
@@ -77,3 +84,6 @@ BootReceiver attempts to start control after BOOT_COMPLETED (normal credential-e
 | 431 | oversized headers |
 | 503 | unavailable / bounded queue overload |
 When disabled, no listening socket; no HTTP response. See MQTT.md for remote command errors. No real addresses, credentials or tokens are stored here.
+
+## 0.4.0 fields
+brightness is the saved target; brightness_actual is a string with manual setting readback or None. actual_mode, desired_mode, mode_reason, mode_error and power_error have the same semantics as MQTT.md. No third-party mode claim while screen off/locked. Legacy manual grace counter is informational in Photos/unknown; automatic OFF is disabled in those modes. Daily reload scheduling is removed; use HA. MQTT screen actual combines screen_on and display_state, including unknown.

@@ -12,7 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.*
 import android.view.Display
 import org.json.JSONObject
-import java.time.LocalDateTime
+import android.provider.Settings
 import java.net.InetAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -38,6 +38,14 @@ class KioskService:Service(),ApiActions {
     private lateinit var pm:PowerManager
     private lateinit var dpm:DevicePolicyManager
     private lateinit var policy:ScreenPolicy
+    private lateinit var powerSync:PowerSync
+    private var syncedGeneration=-1L
+    private lateinit var modeObserver:ModeObserver
+    private var modePending=false
+    private var modeError="none"
+    private var modeVerifyUntil=0L
+    private var lastMode=ModeObservation("unknown","not_started")
+    private var brightnessError="none"
     private lateinit var connectivity:ConnectivityManager
     private var cpu:PowerManager.WakeLock?=null
     private var wifi:WifiManager.WifiLock?=null
@@ -77,7 +85,14 @@ class KioskService:Service(),ApiActions {
         override fun onReceive(c:Context,i:Intent){
             if(!active)return
             val now=SystemClock.elapsedRealtime()
-            if(i.action==Intent.ACTION_POWER_CONNECTED)policy.powerConnected(now)
+            if(i.action==Intent.ACTION_POWER_CONNECTED){
+                policy.powerConnected(now)
+                if(config.mqttSettings.enabled){
+                    powerSync.charger(now)
+                    mqtt?.reconfigure()
+                    SafeLog.add("Power connected; waiting for retained MQTT screen target")
+                }
+            }
             observeActual(now)
         }
     }
@@ -104,7 +119,7 @@ class KioskService:Service(),ApiActions {
         if(actual!=lastActual){
             policy.observed(actual,now,userWake=actual)
             lastActual=actual
-            if(actual)releaseWakePulse()
+            if(actual)releaseWakePulse() else modePending=true
             MainActivity.current?.applyScreenState(actual,policy.desiredOn)
         }
     }
@@ -114,24 +129,19 @@ class KioskService:Service(),ApiActions {
             try {
                 val now=SystemClock.elapsedRealtime()
                 observeActual(now)
+                if(config.mqttSettings.enabled)powerSync.tick(now)
+                updateMode(now)
                 val a=MainActivity.current
                 a?.expireWakeRequest()
                 a?.expireSettings()
                 if(config.enabled && config.configured){
                     if(config.httpEnabled && !isListening && now>=nextServerAttempt)ensureServer()
                     if(now>=nextLockAttempt){ensureLocks();nextLockAttempt=now+30_000}
-                    if(!gate.commandActive && !gate.testActive && a?.maintenanceActive!=true && policy.shouldSleep(now,!actualOff)){
+                    if(!gate.commandActive && !gate.testActive && a?.maintenanceActive!=true && allowAutomaticOff(config.desiredMode,lastMode.mode,powerSync.blocked) && policy.shouldSleep(now,actualOn)){
                         policy.sleepAttempted(now)
                         if(!sleep())SafeLog.add("Automatic screen-off failed; backing off")
                     }
-                    if(actualOff && config.dailyEnabled && !gate.commandActive && !gate.testActive &&
-                        a!=null && !a.settingsOpen && a.dashboardReady && DailyRefresh.due(LocalDateTime.now(),config.refresh,config.lastRefresh)){
-                        // Mark the day only after a reload was accepted. Failure uses the normal retry path.
-                        if(a.reloadDashboard(true)){
-                            config.lastRefresh=LocalDateTime.now().toLocalDate().toString()
-                            SafeLog.add("Daily refresh requested")
-                        }
-                    }
+
                 }
             } catch(_:Exception){SafeLog.add("Control watchdog recovered from an error")}
             finally{if(active)main.postDelayed(this,if(lastActual)1000 else 2000)}
@@ -143,12 +153,17 @@ class KioskService:Service(),ApiActions {
         config=Config(this);pm=getSystemService(PowerManager::class.java);dpm=getSystemService(DevicePolicyManager::class.java)
         connectivity=getSystemService(ConnectivityManager::class.java)
         policy=ScreenPolicy(config.desired);started=SystemClock.elapsedRealtime()
+        powerSync=PowerSync(started)
+        modeObserver=ModeObserver(this)
+        if(!config.mqttSettings.enabled)powerSync.synchronized(powerSync.generation,false)
+        else if(registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0)powerSync.charger(started)
+        modePending=true
         try {
             val nm=getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel("receiver","Local screen control",NotificationManager.IMPORTANCE_LOW))
-            val pi=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val pi=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).setAction(MainActivity.OPEN_SETTINGS),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification=Notification.Builder(this,"receiver").setSmallIcon(R.drawable.ic_kiosk)
-                .setContentTitle("Office Panel Kiosk").setContentText("Local screen control is running").setContentIntent(pi).setOngoing(true).build()
+                .setContentTitle("Office Panel Kiosk").setContentText("Local control • tap for settings").setContentIntent(pi).setOngoing(true).build()
             if(Build.VERSION.SDK_INT>=34)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,notification)
         }catch(_:Exception){SafeLog.add("Foreground service could not start");stopSelf();return}
         active=true;instance=this
@@ -224,19 +239,24 @@ class KioskService:Service(),ApiActions {
     fun saveSettings(draft:SettingsDraft,pin:PinCredential?,encryptedMqtt:String?=null):String?{
         if(!active)return "Control service is stopping. Try again."
         val oldMqtt=config.mqttSettings
+        val oldName=config.deviceName
         val candidate=try{if(draft.httpEnabled && (draft.port!=port || !isListening))createListener(draft.port)else null}
         catch(_:Exception){return "Port unavailable. No settings were changed."}
         return try {
             if(!config.save(draft,pin,encryptedMqtt)){candidate?.close();return "Could not save settings. Verify previous values and try again."}
             if(!draft.httpEnabled){server?.close();server=null;port=0}
             else candidate?.let{installListener(it,draft.port)}
-            if(oldMqtt!=config.mqttSettings || encryptedMqtt!=null)mqtt?.reconfigure()
+            if(!oldMqtt.enabled && config.mqttSettings.enabled)powerSync.charger(SystemClock.elapsedRealtime())
+            if(oldMqtt!=config.mqttSettings || encryptedMqtt!=null || oldName!=config.deviceName)mqtt?.reconfigure()
+            if(!config.mqttSettings.enabled)powerSync.freshScreen(true)
+            if(Settings.System.canWrite(this))brightnessError=DeviceBrightness.apply(this,config.brightness) ?: "none"
+            modePending=true
             null
         }catch(_:Exception){candidate?.close(); "Could not apply settings. Check receiver status."}
     }
     private fun startMqtt(){
         mqtt=MqttSupervisor(
-            topics={MqttTopics(config.mqttId,version)}, enabled={active && config.enabled && config.mqttSettings.enabled},
+            topics={MqttTopics(config.mqttId,version,config.deviceName)}, enabled={active && config.enabled && config.mqttSettings.enabled},
             resolve={
                 val settings=config.mqttSettings
                 if(!settings.valid())throw MqttFailure("invalid_configuration")
@@ -259,12 +279,16 @@ class KioskService:Service(),ApiActions {
                 ui{val state=snapshot();state.keys().asSequence().associateWith{k->if(state.isNull(k))"None" else state.optString(k)}}
             },
             execute={command->
-                // Replaying an unchanged retained OFF must not erase deliberate temporary local use.
-                val preserve=command.action==MqttAction.SCREEN && command.retained && command.value=="OFF" &&
-                    ui{!config.desired && actualOn && policy.graceSeconds(SystemClock.elapsedRealtime())>0}
-                val response=if(preserve)ApiReply(200,"{}")else when(command.action){
-                    MqttAction.SCREEN->screen(command.value=="ON")
+                val response=when(command.action){
+                    MqttAction.SCREEN->{
+                        val accepted=ui{
+                            if(syncedGeneration!=powerSync.generation)false
+                            else{powerSync.freshScreen(false);true}
+                        }
+                        if(!accepted)errorReply(409,"waiting_for_mqtt_sync")else screen(command.value=="ON")
+                    }
                     MqttAction.BRIGHTNESS->brightness(command.value.toInt())
+                    MqttAction.MODE->mode(DisplayMode.parse(command.value)!!)
                     MqttAction.RELOAD->reload()
                 }
                 if(response.code in 200..299)MqttOutcome()
@@ -273,7 +297,15 @@ class KioskService:Service(),ApiActions {
                     val safe=if(error.matches(Regex("[a-z_]{1,64}")))error else "operation_failed"
                     MqttOutcome(safe,safe in listOf("maintenance_active","screen_command_busy","screen_test_active","settings_open"))
                 }
-            }, log=SafeLog::add
+            }, log=SafeLog::add,
+            syncEpoch={ui{powerSync.generation}},
+            afterSync={epoch,commands->ui{
+                val fresh=commands.any{it.action==MqttAction.SCREEN}
+                if(!powerSync.synchronized(epoch,fresh))throw MqttFailure("sync_superseded")
+                syncedGeneration=epoch
+                policy.command(config.desired)
+                reconcileTargets(commands,!powerSync.blocked,config.desired,config.desiredMode,config.brightness)
+            }}
         ).also{it.start()}
     }
     fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
@@ -286,16 +318,72 @@ class KioskService:Service(),ApiActions {
     }catch(_:Exception){false}
     @Suppress("DEPRECATION")
     private fun wake():Boolean=try{
-        wakePendingUntil=SystemClock.elapsedRealtime()+5000
         releaseWakePulse()
         if(Build.VERSION.SDK_INT<=32){
+            // Physical wake only. Do not foreground Panel as a side effect of an ON command.
             wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
                 .apply{setReferenceCounted(false);acquire(3500L)}
-        }
-        MainActivity.current?.prepareWake()
-        startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        true
+            true
+        }else if(config.desiredMode==DisplayMode.PANEL){
+            wakePendingUntil=SystemClock.elapsedRealtime()+5000
+            MainActivity.current?.prepareWake()
+            startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            true
+        }else false // newer Android wake requires target activity cooperation; no mode-changing workaround
     }catch(_:Exception){wakePendingUntil=0;releaseWakePulse();false}
+
+    fun requestModeRestore(){modePending=true}
+    private fun observeMode():ModeObservation=modeObserver.observe(actualOn,config.photoPackage)
+    private fun launchMode():String?{
+        if(!actualOn)return "screen_off_deferred"
+        if(getSystemService(KeyguardManager::class.java).isKeyguardLocked)return "keyguard_locked"
+        if(config.managed)return "managed_mode_not_supported"
+        val observed=observeMode()
+        if(observed.mode==config.desiredMode.wire)return null
+        if(MainActivity.current?.isInForeground!=true && !Settings.canDrawOverlays(this))return "background_launch_permission_required"
+        val intent=when(config.desiredMode){
+            DisplayMode.PANEL->Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            DisplayMode.PHOTOS->PhotoApps.launch(this,config.photoPackage) ?: return "photo_app_missing"
+        }
+        return try{startActivity(intent);modeVerifyUntil=SystemClock.elapsedRealtime()+4000;null}
+        catch(_:Exception){"activity_launch_failed"}
+    }
+    private fun updateMode(now:Long){
+        lastMode=observeMode()
+        if(lastMode.mode==config.desiredMode.wire)modeError="none"
+        if(modeVerifyUntil!=0L){
+            if(lastMode.mode==config.desiredMode.wire){modeVerifyUntil=0;modeError="none"}
+            else if(now>=modeVerifyUntil){modeVerifyUntil=0;modeError=if(lastMode.reason=="usage_access_required")lastMode.reason else "activity_not_confirmed"}
+        }
+        if(modePending && config.enabled && config.configured && !gate.commandActive && actualOn && !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
+            !gate.testActive && MainActivity.current?.settingsOpen!=true){
+            modePending=false
+            modeError=launchMode() ?: "none"
+        }
+    }
+    private fun mode(target:DisplayMode):ApiReply{
+        val result=ui{
+            conflict(true)?.let{return@ui it}
+            if(!config.persistMode(target))return@ui "persistence_failed"
+            modeVerifyUntil=0
+            if(!actualOn || getSystemService(KeyguardManager::class.java).isKeyguardLocked){
+                modePending=true;modeError=if(!actualOn)"screen_off_deferred" else "keyguard_locked";return@ui modeError
+            }
+            modePending=false
+            modeError=launchMode() ?: "none"
+            modeError
+        }
+        if(result!="none")return errorReply(409,result)
+        val until=SystemClock.elapsedRealtime()+4000
+        while(active && SystemClock.elapsedRealtime()<until){
+            if(ui{observeMode().mode==target.wire})return ui{modeError="none";modeVerifyUntil=0;ApiReply(200,"{}")}
+            if(ui{!actualOn})break
+            Thread.sleep(150)
+        }
+        return ui{modeError=if(!actualOn)"screen_off_deferred" else if(observeMode().reason=="usage_access_required")"usage_access_required" else "activity_not_confirmed"
+            if(!actualOn)modePending=true
+            errorReply(503,modeError)}
+    }
     private fun <T> ui(block:()->T):T{
         check(active)
         if(Looper.myLooper()==Looper.getMainLooper())return block()
@@ -310,12 +398,18 @@ class KioskService:Service(),ApiActions {
         val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,100) ?: 100
         val charging=(battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED,0) ?: 0)!=0
         val a=MainActivity.current
+        val observedMode=observeMode()
         return JSONObject().put("screen_on",actualOn).put("desired_on",config.desired)
             .put("dashboard_loaded",a?.dashboardLoaded==true)
             .put("battery_percent",if(level>=0 && scale>0)(level*100/scale).coerceIn(0,100)else JSONObject.NULL)
             .put("charging",charging).put("device_owner",owner).put("lock_task_active",locked)
             .put("version",version).put("uptime_seconds",(SystemClock.elapsedRealtime()-started)/1000)
-            .put("brightness",config.brightness).put("api_listening",isListening)
+            .put("brightness",config.brightness).put("brightness_actual",if(Settings.System.canWrite(this))DeviceBrightness.read(this) else "None")
+            .put("brightness_error",brightnessError)
+            .put("actual_mode",observedMode.mode).put("desired_mode",config.desiredMode.wire)
+            .put("mode_error",modeError).put("mode_reason",observedMode.reason)
+            .put("power_error",powerSync.error)
+            .put("api_listening",isListening)
             .put("http_enabled",config.httpEnabled).put("mqtt_state",mqttPhase)
             .put("battery_exempt",pm.isIgnoringBatteryOptimizations(packageName))
             .put("display_state",displayName()).put("dashboard_state",a?.dashboardState ?: "unavailable")
@@ -330,22 +424,21 @@ class KioskService:Service(),ApiActions {
         !config.enabled->"control_disabled"
         gate.testActive->"screen_test_active"
         checkCommand && gate.commandActive->"screen_command_busy"
-        MainActivity.current?.maintenanceActive==true->"maintenance_active"
+        MainActivity.current?.settingsOpen==true->"maintenance_active"
         else->null
     }
     override fun screen(on:Boolean):ApiReply=screenInternal(on,false)
-    private fun confirmed(on:Boolean):Boolean=if(on)actualOn && MainActivity.current?.isInForeground==true &&
-        !getSystemService(KeyguardManager::class.java).isKeyguardLocked else actualOff
+    private fun confirmed(on:Boolean):Boolean=if(on)actualOn else actualOff
     private fun screenInternal(on:Boolean,test:Boolean):ApiReply{
         gate.beginCommand(test)?.let{return errorReply(409,it)}
         try {
             val result=ui{
-                if(!test)conflict()?.let{return@ui it}
+                if(!test){conflict()?.let{return@ui it};if(config.mqttSettings.enabled && syncedGeneration!=powerSync.generation)return@ui "waiting_for_mqtt_sync"}
                 if(!config.enabled)return@ui "control_disabled"
-                if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 if(!config.persistDesired(on))return@ui "persistence_failed"
                 observeActual(SystemClock.elapsedRealtime())
                 policy.command(on)
+                if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
                 if(confirmed(on))return@ui ""
                 if(on){if(wake())"" else "wake_failed"}
@@ -395,7 +488,9 @@ class KioskService:Service(),ApiActions {
         conflict(true)?.let{return@ui errorReply(409,it)}
         if(!config.persistBrightness(level))return@ui errorReply(503,"persistence_failed")
         MainActivity.current?.applyBrightness()
-        ApiReply(200,JSONObject().put("brightness",level).toString())
+        brightnessError=DeviceBrightness.apply(this,level) ?: "none"
+        if(brightnessError!="none")return@ui errorReply(409,brightnessError)
+        ApiReply(200,JSONObject().put("brightness",DeviceBrightness.read(this)).toString())
     }
     companion object{@Volatile var instance:KioskService?=null;private set}
 }

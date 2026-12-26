@@ -1,42 +1,29 @@
-# SM-T290 Android 11 (API 30): device preparation
+# Device setup — 0.4.0 (SM-T290, Android 11, no Device Owner)
+No factory reset, accounts removed, device owner provisioning, launcher replacement, Tasker/HA Companion/Fotoo modification or tablet connection performed. Apply only with user's approval. For first trial leave existing apps installed and keep ordinary HOME. No kiosk lock in this mode; Home/Recents/notification shade are available. If previous install was managed, release it before trying multi-mode (do not provision it just for this trial).
 
-No action on real tablet has been authorized or performed; instructions are not permission. First test disposable API 30 emulator 1280×800.
+## Before trial
+Record current launcher, secure-lock settings, system brightness/adaptive setting, screen timeout, existing Samsung sleep list and Fotoo keep-screen-on behavior. Record the existing MQTT ID if installed. Don't run existing Tasker automation that issues conflicting screen/app commands during tests; temporarily pause those profiles only if you approve. Keep Tasker and Companion installed.
 
-| Action | Impact |
+1. Install same-signature 0.4.0 over the previous release, without uninstalling. From ADB use `adb -s <approved-serial> install -r OfficePanelKiosk-0.4.0.apk`; or directly open APK in a trusted file manager. Grant Install unknown apps to that installer only if prompted; optionally revoke after install. ADB USB debugging authorization is optional, only needed for ADB test/install.
+2. Launch kiosk. If existing configured, dashboard/login should still be present (not tested on Android); 5 fast upper-right taps, enter PIN. Notification also opens protected settings. Initial setup asks for dashboard URL and PIN.
+3. Name Office Panel or Photo Frame, choose installed photo app (e.g. Fotoo) from launchable apps, enable MQTT, broker host blank for unique HA NSD or manual private hostname, dedicated username/password, port 1883; save. Both credentials blank keeps existing. Set Fotoo to keep screen awake/continue slideshow on launch as supported by Fotoo itself. The app cannot force another app to keep its window awake or start its internal slideshow beyond opening its normal launcher.
+4. Grant permissions below via settings links. Check the protected status panel. Avoid granting Device Owner or changing default launcher. The Android screen lock is a separate choice; a secure PIN/pattern/password after lockNow or reboot cannot be bypassed. If accepting unattended operation, manually set a nonsecure/no keyguard *only after deciding security implications*, verify wake behavior. No OS lock setting is changed by this app in non-owner mode.
+5. Verify HA discovers just the intended two devices and correct IDs; send isolated commands according to MQTT.md. Do not expose MQTT HTTP ports publicly.
+
+## Manual permissions / special access
+| Permission / setting | Why / if absent |
 |---|---|
-| APK install | Adds only app and private data; Tasker, Companion, photo app, HA unchanged. |
-| Device Admin | Force-lock capability; deactivate before uninstall. |
-| Battery exemption / Never sleeping | Receiver runs when screen off; higher battery use. |
-| Remove system lock credential | Device lacks Android PIN/pattern/password. Kiosk PIN protects settings only. |
-| Device Owner | Whole-device management; no conflicting owner/profile/accounts; may require account removal/reset. |
-| Activate kiosk | Persistent HOME + package allowlist, disables home/back/recents escape and notification shade, keyguard and global actions menu. Other apps remain installed; Tasker background jobs may still run subject to OS, Companion UI and photo app inaccessible while locked. |
-| Factory reset | Deletes all tablet data, accounts, Tasker and Companion local config, photo files, kiosk token/session. No reset unless explicitly approved. |
+| Device Admin, force-lock policy only | Required for real OFF via lockNow. No owner, account removal or reset. If absent OFF rejects. It may trigger secure keyguard. |
+| Appear on top / Draw over other apps (SYSTEM_ALERT_WINDOW) | Android 11 background-start exception for launching selected app/Panel from FGS. No overlay is drawn. A foreground service alone is not enough. System/OEM may still block. |
+| Usage data access (PACKAGE_USAGE_STATS) | Observe selected app's resumed/paused events for actual mode; events examined locally, no app list or usage history sent. Without it Photos is unknown. |
+| Change system settings (WRITE_SETTINGS) | Apply and read manual global brightness across apps. Disable adaptive brightness manually; system/photo app overrides possible. Without access global brightness unknown. |
+| Ignore battery optimizations / Unrestricted battery | Necessary best effort for long-idle MQTT; FGS and partial CPU/Wi-Fi locks do not guarantee Samsung survival. |
+| Notifications | Android 11 notification channel normally enabled; Android 13+ POST_NOTIFICATIONS runtime permission if applicable. Tap notification for PIN settings in Photos. |
 
-## Non-owner trial (separate approval to connect and install)
-1. Back up Tasker exports, Companion server config, local photos/files, verify account recovery, Wi-Fi and HA login. Charge tablet. Enable developer options, USB debugging and authorize your own PC only if approved; confirm specific serial with adb devices -l.
-2. Verify APK SHA-256, then adb -s <serial> install OfficePanelKiosk-0.3.0.apk. Open app, configure exact dashboard URL, PIN, log into HA in WebView.
-3. Five taps top-right + PIN. Enable Device Admin and battery exemption in settings; notification permission on API 33+. Screen lock None only if separately approved; secure lock prevents remote direct wake. Test five-second off/on button. Non-owner = fullscreen only, no real kiosk lock.
-4. Samsung One UI Android 11 (menu names vary): Settings > Battery and device care > Battery > Background usage limits; remove kiosk from Sleeping/Deep sleeping apps, add Never sleeping apps if offered. Settings > Apps > Office Panel Kiosk > Battery: allow background activity/unrestricted if offered. Settings > Apps > Special access > Optimize battery usage: disable optimization for kiosk. Do not change other apps.
-5. Configure trusted broker with dedicated MQTT credentials in PIN settings. No tablet IP reservation required. Hand docs/MQTT.md to HA agent. Run MQTT acceptance cycles and prolonged tests only when explicitly authorized. HTTP read-only diagnostic access optional, off by default.
+Normal manifest permissions install with the app: INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE (NSD), WAKE_LOCK, RECEIVE_BOOT_COMPLETED, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE (newer OS only). Receiver uses system BIND_DEVICE_ADMIN permission, not a user-granted app runtime permission. No Accessibility, root, media/photo storage, camera, location, accounts or Google Photos access. The special access entries and package-launch query are deliberately scoped. No hidden API.
 
-## Device Admin-only capability (no owner / no reset)
-This is the recommended initial trial. Activating the existing force-lock receiver through Android settings does not require deleting accounts, changing Home, or factory reset. It grants lockNow capability (physical sleep if there is no system lock credential; otherwise Android locks and requires authentication). Remove via Android Settings > Security > Device admin apps (menu names vary) before uninstall. App's protected release stops the service; confirm admin is deactivated if removing.
-- Fullscreen WebView, PIN settings, outbound MQTT, status, reload, per-window brightness and actual off are implemented. Foreground return/wake is best effort; with Screen lock type None and kiosk still foreground/task available, remote ON can work, but Android 10+ may block background Activity starts (especially after reboot/process kill/other app).
-- BootReceiver starts foreground service on ordinary boot after unlock where OS allows. It does not launch the dashboard in non-owner mode. Open the app manually if necessary, or verify user-approved Tasker automation separately; no Tasker/Companion configuration changed.
-- No true lock task, persistent Home replacement, automatic keyguard removal, blocked Home/recents/notification shade, or guarantee of restart into dashboard. No unattended unlock of secure Android PIN/password/pattern. Screen pinning is not full kiosk. Device Admin may lock the device even while other apps foreground; only enable control on a dedicated tablet; stop service if temporarily repurposing it.
-- Samsung foreground service/Doze, 8-hour reliability, direct LAN and wake are unproven on this model. Defer owner until basic non-owner trial and emulator release proof pass. Treat Android screen lock None as a separate change requiring user approval, not automatic.
+## Samsung battery settings (names may differ by One UI build)
+Settings > Battery and device care (or Device care) > Battery > Background usage limits: remove kiosk from Sleeping apps / Deep sleeping apps, add to Never sleeping apps if present. Settings > Apps > Office Panel Kiosk > Battery: Allow background activity, Unrestricted/Not optimized where available. Settings > Apps > Special access > Optimize battery usage: All apps, exclude kiosk. Disable system Power saving for acceptance tests, keep Wi-Fi available during sleep where option exists, allow notifications. If Fotoo is separately killed, review its own battery policy; do not silently grant it permissions. Recheck after OS updates. These settings are manual choices, not enforced; record values to restore.
 
-## Full Device Owner (separate explicit approval)
-Read-only checks:
-~~~bash
-adb -s <serial> shell dpm list-owners
-adb -s <serial> shell dumpsys device_policy
-~~~
-Older systems may lack list-owners; dumpsys device_policy works. Never share raw identifying data.
-Owner provisioning (official ADB test method, only after approval):
-~~~bash
-adb -s <serial> shell dpm set-device-owner com.officepanel.kiosk/.KioskAdmin
-~~~
-If it fails, stop and report the exact error. No deleting accounts, changing setup flags, or resetting by automation. Already provisioned tablet, Google/Samsung accounts, work profile, secondary user or previous owner can block it. If a reset is later explicitly approved, back up first, fresh setup without accounts, install and provision.
-
-Before activation, verify no secure screen credential, PIN, authorized ADB and recovery on emulator (especially clearDeviceOwnerApp); backup signing files. Settings > Activate full Device Owner kiosk. Verify active owner + actual Lock Task. Reboot and acceptance testing only after user authorizes. If release or 8-hour test fails do not deploy permanently.
+## Boot, screen and launcher limits
+Boot/package replaced receiver requests FGS after normal boot/unlock if configured and enabled. No direct-boot secret storage, no automatic first unlock, no bypass of secure lock, no forced task launch on locked screen. With overlay access, mode restore is attempted once display is interactive/unlocked; screen wake API on Android 11 may work from service but must be tested. Force-stop and OEM process kills may suppress boot/restart until user manually starts app. If display was OFF, mode target is stored and not launched until wake; actual mode unknown meanwhile. Device remains ordinary launcher, so user may exit either app. On newer Android background launch/wake rules may be stricter, especially Photos wake; report failure rather than switch modes silently.

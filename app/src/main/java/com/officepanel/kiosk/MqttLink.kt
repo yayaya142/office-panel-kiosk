@@ -36,7 +36,14 @@ class MqttLink(private val topics:MqttTopics,private val broker:BrokerConnection
             if(broker.uri.startsWith("ssl://"))isHttpsHostnameVerificationEnabled=true
         }
         client.connect(options)
-        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1))
+        client.subscribe(topics.subscriptions,intArrayOf(1,1,0,1,1,1))
+        // Mosquitto queues retained subscription replay before a later self-published marker.
+        // A unique non-retained marker proves our callback has drained preceding messages.
+        val nonce=java.util.UUID.randomUUID().toString().replace("-","")
+        publish(MqttPublication(topics.sync,nonce,false))
+        val until=System.nanoTime()+6_000_000_000L
+        while(connected && !inbox.synced(nonce) && System.nanoTime()<until)Thread.sleep(20)
+        if(!inbox.synced(nonce))throw MqttFailure("retained_sync_failed")
     }
     fun publish(p:MqttPublication){client.publish(p.topic,p.payload.toByteArray(Charsets.UTF_8),p.qos,p.retain)}
     override fun close(){
@@ -60,7 +67,9 @@ class MqttSupervisor(
     private val resolve:()->BrokerConnection,
     private val snapshot:()->Map<String,String>,
     private val execute:(MqttCommand)->MqttOutcome,
-    private val log:(String)->Unit
+    private val log:(String)->Unit,
+    private val syncEpoch:()->Long={0L},
+    private val afterSync:(Long,List<MqttCommand>)->List<MqttCommand> = {_,commands->commands}
 ):AutoCloseable{
     @Volatile private var running=true
     @Volatile var phase="disabled";private set
@@ -88,6 +97,7 @@ class MqttSupervisor(
             var connectedAt=0L
             try{
                 phase="discovering"
+                val syncGeneration=syncEpoch()
                 val t=topics()
                 endpoint=resolve()
                 if(!active(epoch))continue
@@ -107,6 +117,21 @@ class MqttSupervisor(
                     publishState(true)
                     session.publish(MqttPublication(t.availability,"online"))
                 }
+                // Merge persisted fallback only after retained replay. Screen OFF first, then
+                // mode/brightness, screen ON last, so mode never wakes the display by itself.
+                fun process(commands:List<MqttCommand>){
+                    for(c in commands){
+                        if(!active(epoch) || !session.connected)break
+                        val outcome=runCatching{execute(c)}.getOrElse{MqttOutcome("operation_failed")}
+                        val action=c.action.name.lowercase(java.util.Locale.ROOT)
+                        if(outcome.error!=null)lastError="$action:"+outcome.error
+                        else if(lastError.startsWith("$action:") || lastError=="invalid_command")lastError="none"
+                        if(outcome.defer)session.inbox.retry(c)
+                        publishState(true)
+                    }
+                }
+                process(afterSync(syncGeneration,session.inbox.take()))
+                if(!active(epoch))continue
                 announce()
                 connectedAt=System.nanoTime()
                 phase="online";log("MQTT online")
@@ -115,17 +140,8 @@ class MqttSupervisor(
                     val observedSignal=signalVersion.get()
                     var force=false
                     if(session.inbox.invalid()){lastError="invalid_command";force=true}
-                    for(c in session.inbox.take()){
-                        if(!active(epoch) || !session.connected)break
-                        val outcome=runCatching{execute(c)}.getOrElse{MqttOutcome("operation_failed")}
-                        val action=c.action.name.lowercase(java.util.Locale.ROOT)
-                        if(outcome.error!=null)lastError="$action:${outcome.error}"
-                        else if(lastError.startsWith("$action:") || lastError=="invalid_command")lastError="none"
-                        if(outcome.defer)session.inbox.retry(c)
-                        // Never let a later success hide a failed command before actual/error are published.
-                        publishState(true)
-                        force=false
-                    }
+                    val pending=session.inbox.take()
+                    if(pending.isNotEmpty()){process(pending);force=false}
                     val now=System.nanoTime()
                     if(session.inbox.birth()){announce();fullAt=now}
                     else {
