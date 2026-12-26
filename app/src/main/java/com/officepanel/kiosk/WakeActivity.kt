@@ -13,14 +13,14 @@ class WakeActivity:Activity(){
     private val handler=Handler(Looper.getMainLooper())
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
-        if(!Config(this).controlActive){finish();return}
+        if(!Config(this).controlActive && KioskService.instance?.localScreenTestActive!=true){finish();return}
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         setContentView(View(this).apply{setBackgroundColor(android.graphics.Color.BLACK)})
     }
     override fun onResume(){
         super.onResume()
-        if(!Config(this).controlActive){finish();return}
+        if(!Config(this).controlActive && KioskService.instance?.localScreenTestActive!=true){finish();return}
         val keyguard=getSystemService(KeyguardManager::class.java)
         if(keyguard.isKeyguardLocked && !keyguard.isDeviceSecure){
             runCatching{keyguard.requestDismissKeyguard(this,object:KeyguardManager.KeyguardDismissCallback(){

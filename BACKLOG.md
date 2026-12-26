@@ -1,7 +1,7 @@
 # Office Panel Kiosk — Backlog
 
 Last updated: 2026-12-26
-Current physical trial: user installed 0.5.0 and reported initial Home Assistant dashboard login working, but exit did not work. 0.7.1 (build 17) adds continuous MQTT while paused, remote exit, adaptive brightness and Android 13+ wake attempt, building on attachment-based log sharing and expanded diagnostics, building on same-tab save and MQTT test on top of photo-only setup to the redesigned settings, optional PIN and dashboard care; physical acceptance remains open. Wireless install not yet confirmed.
+Current physical trial: user installed 0.5.0 and reported initial Home Assistant dashboard login working, but exit did not work. 0.7.2 (build 18) adds continuous MQTT while paused, remote exit, adaptive brightness and Android 13+ wake attempt, building on attachment-based log sharing and expanded diagnostics, building on same-tab save and MQTT test on top of photo-only setup to the redesigned settings, optional PIN and dashboard care; physical acceptance remains open. Wireless install not yet confirmed.
 
 ## P0 — Usability and reliable device control
 
@@ -14,7 +14,7 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 
 - [ ] **OPK-002: Complete wireless APK update acceptance.**
   - User reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
-  - Publish exact signed asset `OfficePanelKiosk-0.7.1.apk` under stable tag `v0.7.1` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
+  - Publish exact signed asset `OfficePanelKiosk-0.7.2.apk` under stable tag `v0.7.2` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
   - Test older 0.5.x -> 0.6.0 stable release over Wi-Fi without cable/uninstall. 0.5.2 is available for in-place cable installation if the older updater is not ready. Verify versionCode, same signer, settings, MQTT ID and retained HA session. Capture actionable status on no release, permission denied, invalid asset, network/digest/installer failure.
 
 ## P1 — HA session and dashboard behavior
@@ -50,7 +50,7 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
   - User reported Save returns to Overview and Refresh MQTT shows unavailable. Implemented preserved selected page/scroll, save timestamp, automatic status, paused/disabled messaging, independent login test, reconnect and log file/copy/share.
   - Verify on both tablets, including paused startup, first setup, valid/invalid credentials, actual HA control and log persistence/export. User SM-P610 / Android 13 report on 0.6.2 confirms successful auto/manual broker login while locally paused; live receiver and HA topics not verified. 0.6.3 shares a complete timestamped .txt attachment; verify recipient can open it, old logs survive upgrade, and new phase/timing logs omit secrets.
 
-- [ ] **OPK-009: Continuous MQTT, emergency exit, wake and adaptive brightness (0.7.1).**
+- [ ] **OPK-009: Continuous MQTT, emergency exit, wake and adaptive brightness (0.7.2).**
   - User reports screen OFF works but ON may fail. Previous Android 13 Photos path returned false without attempting wake. New blank wake Activity attempts both modes with overlay permission; verify on actual SM-P610 and SM-T290, secure screen lock and app switching.
   - Verify MQTT remains online during pause/exit, reboot and update; disabled MQTT/release stops receiver; other control blocked while paused. HA Exit kiosk nonretained, no replay on reconnect, local resume and lock task behavior; test with settings/PIN open, Photos foreground and display OFF.
   - Verify permissions card states refresh after system dialogs; adaptive/manual system brightness change, no manual HA override while adaptive. Samsung battery restrictions remain manual.
@@ -58,6 +58,9 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 - [ ] **OPK-010: Permission checklist and wake restore (0.7.1).**
   - UI now shows permission counts on Overview, red/green status cards, first-setup access, and restore status. User requests publishing every finished version to GitHub.
   - Wake and user-present events arm bounded re-entry, respecting paused/maintenance and secure lock. Verify wake from launcher/Photos/Panel, new permission grants, HA Exit kiosk keeping pause after power-cycle, and manual resume.
+
+- [ ] **OPK-011: Local screen test while paused (0.7.2).**
+  - SM-P610 user log from 0.7.0 shows all six permissions granted, MQTT online, and kiosk paused. Old test blocked with misleading Device Admin message. Allow explicit local OFF/ON test while paused with running receiver, preserve HA target/pause; show precise missing prerequisite. Physical test pending.
 
 ## Notes / operating rules
 

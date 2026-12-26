@@ -1,4 +1,4 @@
-# Office Panel Kiosk — 0.7.1
+# Office Panel Kiosk — 0.7.2
 
 One Android APK for Office Panel and Photo Frame; HA decides, MQTT executes. Panel = the configured dashboard WebView, Photos = an installed, user-selected Android app (e.g. Fotoo). English UI. No ads, cloud account, household policy, Tasker dependency or Google Photos client. Package com.officepanel.kiosk; minSdk 28, target 36. First target SM-T290 Android 11, Device Admin only; **do not make this app HOME or Device Owner** for the trial.
 
@@ -19,14 +19,14 @@ export KIOSK_KEY_PASSWORD_FILE=/private/path/OfficePanelKiosk-signing-password.t
 ./scripts/test-mqtt.sh # local Mosquitto and mosquitto_passwd
 ./scripts/build-apk.sh
 ```
-Output build/standalone/OfficePanelKiosk-0.7.1.apk. Keep original signing key and passphrase separately outside git and back up securely; neither included. Gradle and standalone read version.properties.
+Output build/standalone/OfficePanelKiosk-0.7.2.apk. Keep original signing key and passphrase separately outside git and back up securely; neither included. Gradle and standalone read version.properties.
 
 ## Install / update (after approval)
 Do not uninstall existing app. Copy its MQTT device ID from local settings as a safety measure. Save existing global brightness/adaptive mode and photo app settings.
 ```bash
-adb -s <approved-serial> install -r OfficePanelKiosk-0.7.1.apk
+adb -s <approved-serial> install -r OfficePanelKiosk-0.7.2.apk
 ```
-Same package/signature, versionCode 17 > 16 (and rollback code 6), no deliberate settings migration or cookie reset; upgrade persistence requires Android runtime verification. For new devices choose a dashboard URL, photo app, or both; a dashboard URL is optional for Photos-only tablets. Choose an optional PIN and unique name; enable MQTT and enter dedicated credentials if remote control is needed. Existing credentials stay when both fields are blank. No changes to HA or tablet have been made. See DEVICE_SETUP for manually granted permissions and Samsung settings. Notification opens settings (PIN if enabled); five quick corner taps in Panel also work. Android launcher remains the original. Launching kiosk brings requested mode back when possible.
+Same package/signature, versionCode 18 > 17 (and rollback code 6), no deliberate settings migration or cookie reset; upgrade persistence requires Android runtime verification. For new devices choose a dashboard URL, photo app, or both; a dashboard URL is optional for Photos-only tablets. Choose an optional PIN and unique name; enable MQTT and enter dedicated credentials if remote control is needed. Existing credentials stay when both fields are blank. No changes to HA or tablet have been made. See DEVICE_SETUP for manually granted permissions and Samsung settings. Notification opens settings (PIN if enabled); five quick corner taps in Panel also work. Android launcher remains the original. Launching kiosk brings requested mode back when possible.
 
 ## Exit and restore without clearing data (0.5.2)
 - Open Office Panel Kiosk using its Android launcher icon. A temporary five-second recovery offer appears. Choose Open settings / skip kiosk and enter the existing PIN if enabled to pause control and open settings with normal Android system bars. Start kiosk now or wait to enter the kiosk. HA wake, mode switch, boot and settings notification do not show this offer.
@@ -46,25 +46,28 @@ On a fresh installation, App updates → Check for updates is at the top of the 
 ## Photos-only setup (0.6.1)
 Under Display, select a photo/slideshow app and leave Home Assistant dashboard URL blank. Save settings. The app selects Photos automatically when no dashboard is configured. No blank/fake HA URL, WebView or HA login is required. MQTT screen/brightness control remains independent. Panel and dashboard reload requests return `dashboard_not_configured` until a valid URL is saved; dashboard state is `not_configured`. If both destinations exist, the existing requested mode is retained. Android background launching, Usage Access and screen wake restrictions still apply.
 
-## Settings save and MQTT troubleshooting (0.7.1)
+## Settings save and MQTT troubleshooting (0.7.2)
 - Save settings commits the full draft but retains the current tab and scroll position, with a timestamped success indicator. Normal HA actuation remains blocked while maintenance is open; emergency Exit kiosk remains available. Exit with Return to requested mode, or Resume kiosk if paused.
 - Connections: use the broker's private IP/hostname (usually HA IP if Mosquitto is on HA), port 1883 on trusted LAN, and dedicated MQTT credentials. Test MQTT connection tests the entered values, or stored credentials if both fields are blank, without saving, publishing/subscribing, or resuming a paused kiosk. Success verifies broker login only, not discovery/topic ACL. Reconnect saved MQTT uses committed values, and does not unpause the kiosk. Live status updates approximately every two seconds; distinguishes paused, disabled, setup unsaved, absent receiver, connecting and errors.
 - Diagnostics → Share diagnostic log file attaches a timestamped UTF-8 .txt file via Android’s share sheet, with a temporary read-only grant. Save log file and Copy diagnostic logs remain available. Export includes all retained events (up to 1,000), network transport, safe configuration flags, screen/permission status, MQTT test timing and receiver stages. No usernames, passwords, addresses, URLs, API tokens, device ID or MQTT payloads. This is not full Android logcat. Share attachment delivery still requires physical Android testing.
 
-## Continuous MQTT, remote exit and adaptive brightness (0.7.1)
+## Continuous MQTT, remote exit and adaptive brightness (0.7.2)
 - Enabled MQTT remains connected and reports live telemetry during local pause and remote Exit kiosk; Android foreground service restarts where OS permits. Explicitly disabling MQTT or releasing the device stops MQTT. Force-stop, OEM kills, lost Wi-Fi or broker outages can still interrupt it.
 - Home Assistant MQTT Discovery adds **Exit kiosk** (non-retained PRESS, no remote resume) and **Kiosk paused** status. Exit persists pause and prevents automatic control/lock re-entry; attempts to exit Android lock task and return to ordinary Home if the kiosk Activity is foreground. Managed HOME/lock policy may limit exit; no Device Owner changes. Resume locally. Other commands are rejected while paused. Retained targets may be replayed on explicit resume.
 - Display → Automatic brightness (Android adaptive) → Save. Requires Change system settings permission and supported Android hardware. HA manual brightness commands are rejected while adaptive is enabled; manual slider disabled in adaptive mode.
 - Permissions shows live per-permission status, rationale, and a grant button; no automatic granting. Screen wake on Android 13+ now tries an internal short-lived blank wake activity in Panel and Photos, requiring background app switching permission when not foreground. No secure-lock bypass. Confirm physical wake on SM-P610 and SM-T290; use hardware power button if it fails.
 - Emergency Exit kiosk cannot work if the receiver is offline or the OS prevents exit. Keep the local startup escape and corner gesture.
 
-## Wake restore and permission checklist (0.7.1)
+## Wake restore and permission checklist (0.7.2)
 - Overview shows permission count and actual restore status; Permissions is available even during first setup. Each permission has a live green GRANTED or red MISSING badge and a grant button only when missing. No permissions are granted automatically; Device Owner not required.
 - Active kiosk restores the saved Panel or Photos mode on display ON, after Android unlock if necessary, with up to three bounded launch attempts per wake or explicit restore request. Requires background switching permission when not foreground. Logs show restore attempts. Local or HA Exit kiosk persists independent pause and prevents wake restore until explicitly resumed locally; MQTT telemetry remains enabled.
 - Emergency Exit kiosk remains a non-retained MQTT button; no remote resume or bypass of Android secure lock. Physical SM-P610/SM-T290 tests needed.
 
+## Local screen test (0.7.2)
+Permissions → Test screen off for 5 seconds, then on now works while locally paused if the receiver is running (e.g. MQTT enabled), without resuming HA actuation or changing the persisted screen target. Requires Device Admin and, on Android 13+ without Device Owner, background switching permission. If wake fails, use hardware power. Physical SM-P610 test pending.
+
 ## Rollback
-The previously supplied 0.3.0 rollback APK (code 6) cannot downgrade 0.7.1 (code 17). If needed, build the desired older source with a new, strictly higher versionCode and the original private signing key; label it as rollback and never publish it as the normal update asset. See RECOVERY.
+The previously supplied 0.3.0 rollback APK (code 6) cannot downgrade 0.7.2 (code 18). If needed, build the desired older source with a new, strictly higher versionCode and the original private signing key; label it as rollback and never publish it as the normal update asset. See RECOVERY.
 
 ## Documents
 - [MQTT](docs/MQTT.md) — exact contract, topics, Discovery, permissions/ACL, power sync.

@@ -1,4 +1,4 @@
-# Local HTTP diagnostic API — v1 (0.7.1)
+# Local HTTP diagnostic API — v1 (0.7.2)
 **MQTT is the only remote control plane. See [MQTT.md](MQTT.md).** HTTP is explicitly opt-in, disabled by default even when upgrading an old installation without the new flag. No reserved tablet IP is needed for HA. When enabled the API accepts only directly attached private LAN or loopback; no port forwarding, reverse proxy or public internet exposure. HTTP remains plaintext.
 
 Base `http://<tablet-lan-ip>:2324/api/v1` (configurable port). Every request requires `Authorization: Bearer <device-token>` (43-char random base64url token, view/rotate within PIN settings; no token in URL or logs). HTTP 1.1 Host required; one request per connection, strict parser, no chunked framing. Only GET /status with empty body returns 200. Former POST screen/on, screen/off, reload, brightness routes return 405 diagnostics_read_only for authorized callers. Use MQTT for all control.
@@ -88,4 +88,4 @@ When disabled, no listening socket; no HTTP response. See MQTT.md for remote com
 ## 0.4.0 fields
 brightness is the saved target; brightness_actual is a string with manual setting readback or None. actual_mode, desired_mode, mode_reason, mode_error and power_error have the same semantics as MQTT.md. No third-party mode claim while screen off/locked. Legacy manual grace counter is informational in Photos/unknown; automatic OFF is disabled in those modes. Daily reload scheduling is removed; use HA. MQTT screen actual combines screen_on and display_state, including unknown.
 
-0.7.1 adds kiosk_paused and auto_brightness boolean status. MQTT stays online while paused; manual brightness unknown in adaptive mode.
+0.7.2 adds kiosk_paused and auto_brightness boolean status. MQTT stays online while paused; manual brightness unknown in adaptive mode.

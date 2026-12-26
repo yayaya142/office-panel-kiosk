@@ -1,4 +1,4 @@
-# Architecture — 0.7.1
+# Architecture — 0.7.2
 
 - MainActivity: singleTask landscape immersive WebView, same package/data/cookie paths, local settings (PIN optional) and notification entry. WebView origin restriction, no TLS bypass, page recovery, login_required detection. MainActivity is not the default launcher in unmanaged mode.
 - KioskService: foreground lifecycle, CPU partial and Wi-Fi locks, display polling/broadcasts, connectivity callbacks, status, actual confirmation, screen/mode coordination. Legacy owner support exists but mode launch rejects managed configuration; not part of this trial. No schedule/presence logic.

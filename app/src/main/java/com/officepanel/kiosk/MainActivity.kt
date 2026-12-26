@@ -1058,11 +1058,17 @@ class MainActivity:Activity(){
         note(p,"Device Owner is not required for everyday kiosk use. Android permissions are checked live; Samsung battery settings may require manual configuration.")
         if(first)return
         heading(p,"Screen test")
-        note(p,"Test physical OFF then ON. Keep the tablet nearby; if wake fails use the power button. A secure lock screen can still require manual unlock.")
+        note(p,"Test physical OFF then ON, even if kiosk is paused and the MQTT receiver is running. The saved HA screen target and pause state are unchanged. Keep the tablet nearby; if wake fails use the power button. A secure lock screen can still require manual unlock.")
         button(p,"Test screen off for 5 seconds, then on"){
             val s=KioskService.instance
-            if(config.paused || s==null || !dpm.isAdminActive(admin)){result.text="Resume kiosk and grant Device Admin before testing";Toast.makeText(this,result.text,Toast.LENGTH_LONG).show();return@button}
-            if(!s.testScreen()){Toast.makeText(this,"Screen command already running",Toast.LENGTH_SHORT).show();return@button}
+            val issue=when{
+                !dpm.isAdminActive(admin)->"Grant Device Admin (Screen off) before testing."
+                Build.VERSION.SDK_INT>=33 && !owner && !Settings.canDrawOverlays(this)->"Grant Screen wake & app switching before testing."
+                s==null->"Receiver not running. Enable MQTT and save, or resume kiosk before testing."
+                else->null
+            }
+            if(issue!=null){result.text=issue;Toast.makeText(this,issue,Toast.LENGTH_LONG).show();return@button}
+            if(s?.testScreen()!=true){Toast.makeText(this,"Screen command already running",Toast.LENGTH_SHORT).show();return@button}
             closeSettings()
         }
         heading(p,"Advanced device status")

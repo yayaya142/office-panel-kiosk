@@ -1,4 +1,4 @@
-# Testing — 0.7.1 — 2026-12-26
+# Testing — 0.7.2 — 2026-12-26
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
@@ -13,6 +13,9 @@ Validation candidate. Maintainer did not access a physical tablet, HA instance, 
 Core tests are not Android screen transitions; MQTT test exercises real transport and broker with synthetic credentials/adapter, not real Wi-Fi or HA. Changed endpoint = 127.0.0.1 -> 127.0.0.2, not DHCP/mDNS. Boot, charger broadcast, Doze and Samsung process survival remain unproven. No claims of 8h or 24h reliability.
 
 Reproduce: `./scripts/test-core.sh` and `./scripts/test-mqtt.sh` (local Mosquitto and synthetic credentials). Build as README. Legacy HTTP acceptance helper was for older HTTP control and should not be used; optional HTTP is now read-only. First run disposable API30 with fake HA, test Android permissions and update from 0.3.0 then signed rollback; do not provision owner. Manual test on real tablet follows only with user approval.
+
+## 0.7.2 paused screen test
+- SM-P610 report 0.7.0: Device Admin and overlay granted, MQTT online, paused; old test rejected. Physical pending: test OFF/ON with paused receiver, no HA target or pause change; missing permission messages and physical wake.
 
 ## 0.7.1 wake restore
 - Host policy: waits for interactive display, unlock, no maintenance or busy command; retries bounded and cancel on pause. Physical pending: first setup permission checklist and actual wake-to-mode restore, unlock, HA exit then screen wake, and Samsung background delivery.

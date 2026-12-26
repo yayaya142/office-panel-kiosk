@@ -74,6 +74,7 @@ class KioskService:Service(),ApiActions {
     private var wakePendingUntil=0L
     @Volatile private var active=false
     private val gate=ControlGate()
+    val localScreenTestActive get()=gate.testActive
     private val testWorker=Executors.newSingleThreadExecutor()
     private val version by lazy {
         @Suppress("DEPRECATION")
@@ -321,13 +322,13 @@ class KioskService:Service(),ApiActions {
     fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
     fun attach(a:MainActivity){a.applyScreenState(actualOn,policy.desiredOn)}
     private fun releaseWakePulse(){runCatching{wakePulse?.let{if(it.isHeld)it.release()}};wakePulse=null}
-    private fun sleep():Boolean=if(!config.controlActive)false else try{
+    private fun sleep(test:Boolean=false):Boolean=if(!config.controlActive && !(test && gate.testActive))false else try{
         wakePendingUntil=0;releaseWakePulse()
         MainActivity.current?.cancelWake()
         if(!dpm.isAdminActive(admin))false else {dpm.lockNow();true}
     }catch(_:Exception){false}
     @Suppress("DEPRECATION")
-    private fun wake():Boolean=if(!config.controlActive)false else try{
+    private fun wake(test:Boolean=false):Boolean=if(!config.controlActive && !(test && gate.testActive))false else try{
         releaseWakePulse()
         if(Build.VERSION.SDK_INT<=32){
             // Physical wake only. Do not foreground Panel as a side effect of an ON command.
@@ -476,17 +477,17 @@ class KioskService:Service(),ApiActions {
         try {
             val result=ui{
                 if(!test){conflict()?.let{return@ui it};if(config.mqttSettings.enabled && syncedGeneration!=powerSync.generation)return@ui "waiting_for_mqtt_sync"}
-                if(!config.controlActive)return@ui "control_disabled"
-                if(!config.persistDesired(on))return@ui "persistence_failed"
+                if(!config.controlActive && !(test && gate.testActive))return@ui "control_disabled"
+                if(!test && !config.persistDesired(on))return@ui "persistence_failed"
                 observeActual(SystemClock.elapsedRealtime())
-                policy.command(on)
+                if(!test)policy.command(on)
                 if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
                 if(confirmed(on))return@ui ""
-                if(on){if(wake())"" else "wake_failed"}
+                if(on){if(wake(test))"" else "wake_failed"}
                 else {
                     policy.sleepAttempted(SystemClock.elapsedRealtime())
-                    if(sleep())"" else "lock_failed"
+                    if(sleep(test))"" else "lock_failed"
                 }
             }
             if(result.isNotEmpty())return ui{ApiReply(if(result=="persistence_failed")503 else 409,snapshot().put("error",result).toString())}
@@ -504,7 +505,7 @@ class KioskService:Service(),ApiActions {
     }
     /** Device-local test, not tied to the Activity worker or a dialog lifetime. */
     fun testScreen():Boolean{
-        if(!active || !config.controlActive || !gate.beginTest())return false
+        if(!active || !config.configured || !dpm.isAdminActive(admin) || !gate.beginTest())return false
         try{
             testWorker.execute{
                 var off=0;var on=0
@@ -513,7 +514,7 @@ class KioskService:Service(),ApiActions {
                     if(off==200)Thread.sleep(5000)
                     if(active)on=runCatching{screenInternal(true,true).code}.getOrDefault(0)
                 }catch(_:InterruptedException){Thread.currentThread().interrupt()}
-                finally{gate.endTest();SafeLog.add("Screen test: off=$off, on=$on")}
+                finally{gate.endTest();SafeLog.add("Screen test: off=$off, on=$on; pause=${config.paused}; HA target preserved")}
             }
             return true
         }catch(_:Exception){gate.endTest();return false}

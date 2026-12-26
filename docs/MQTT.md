@@ -1,8 +1,8 @@
-# MQTT contract — 0.7.1
+# MQTT contract — 0.7.2
 
 MQTT is the remote control plane. HA owns all schedules, presence, alarm, guests and charger automation. This app does not change HA. Use an existing private Mosquitto broker. No tablet IP is needed. Leave broker host blank for Android NSD discovery of `_home-assistant._tcp`, which remembers a unique HA service name; specify a private hostname/IP manually when needed. TLS requires a manual hostname and a trusted certificate (no bypass). Port defaults to 1883; plaintext includes credentials on the wire. Do not expose broker/diagnostics to the internet. Use dedicated credentials per tablet and a trusted LAN. Credentials are entered in local settings (PIN if enabled), encrypted with AndroidKeyStore; password field is blank on subsequent opens, never revealed in logs/settings.
 
-## Connection test and diagnostics (0.7.1)
+## Connection test and diagnostics (0.7.2)
 Test MQTT connection checks the entered endpoint and credentials (or saved credentials if both fields blank) with a unique temporary MQTT client. It sends CONNECT/DISCONNECT only: no subscriptions, publishes, device discovery, HA actions, credential storage or resume. Login success is not topic ACL verification. Reconnect saved MQTT triggers the active receiver using committed settings; a paused kiosk stays paused. Status refreshes automatically. Diagnostics exports bounded timestamped logs and safe failure codes such as authentication_failed, broker_resolution_failed, tls_failed, connection_timeout and retained_sync_failed.
 
 ## Device identity and migration
@@ -92,4 +92,4 @@ Mode alone doesn't turn the screen on; command ON explicitly when needed. To obs
 ## Local pause and emergency exit
 Enabled MQTT keeps telemetry and discovery live even when kiosk is paused. Exit kiosk PRESS persists pause before attempting to release UI lock; normal commands are rejected while paused, resume locally. Retained EXIT is ignored on replay and never retried. MQTT 3.1.1 does not expose publisher retain flag on live delivery, so always publish with retain=false. Do not treat an online receiver as proof of active kiosk. ACL must allow subscribing to R/kiosk/exit and publishing R/kiosk/paused and the two new discovery configs.
 
-0.7.1: an active kiosk attempts automatic saved-mode restoration on wake and user-present events, with bounded retries; no restore while paused, locked or in maintenance.
+0.7.2: an active kiosk attempts automatic saved-mode restoration on wake and user-present events, with bounded retries; no restore while paused, locked or in maintenance.

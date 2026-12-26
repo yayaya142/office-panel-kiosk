@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 — 2026-12-26
+- Explicit local screen test while kiosk paused with receiver running; preserve HA target and local pause; identify missing Device Admin, overlay or receiver individually.
+- Build 18, original signer; physical wake acceptance pending.
+
 ## 0.7.1 — 2026-12-26
 - Clear live permission checklist, green granted/red missing badges, count and direct navigation on Overview, including first setup.
 - Active kiosk arms bounded display-mode restoration on screen wake and user-present/unlock; retry confirmation, status and safe logs; respects explicit local/HA pause and maintenance.
