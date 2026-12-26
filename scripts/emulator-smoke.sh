@@ -3,7 +3,7 @@
 # Requires running API 30 emulator with root-capable Google APIs image and no accounts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.1.0.apk}"
+: "${APK:=$PWD/build/standalone/OfficePanelKiosk-0.2.0.apk}"
 SERIAL="${SERIAL:-emulator-5554}"
 [[ "$SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Refusing non-emulator"; exit 1; }
 ad(){ adb -s "$SERIAL" "$@"; }
@@ -90,7 +90,7 @@ find_button(){
     done
     return 1
 }
-if open_settings && find_button "Activate full Device Owner kiosk"; then
+if open_settings && find_button "Activate full Device Owner kiosk" && tap_text "Activate"; then
     sleep 2
     echo "Post-activation status:"; api "$base/status"; echo
     ad shell input keyevent KEYCODE_HOME

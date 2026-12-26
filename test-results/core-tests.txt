@@ -8,5 +8,122 @@ PASS screen policy charging wake 15 seconds
 PASS screen policy manual wake and touch 2 minutes
 PASS screen policy 50 simulated cycles
 PASS public addresses rejected
+PASS duplicate wake broadcasts do not extend grace
+PASS charger race and real touch precedence
+PASS failed physical off retries with bounded backoff
+PASS maintenance lease expires, extends, and closes
+PASS daily refresh schedule tolerates invalid config and once-per-day
+PASS screen command and local test mutually exclude across threads
+PASS dashboard stale finish rejected after error; retry bounded
+PASS validated settings draft and origin corner cases
+PASS strict host, controls and UTF-8; JSON whitespace
+PASS token rotation immediately rejects old token
 PASS live loopback socket API
-11 test groups passed
+PASS transactional TCP bind, listener replacement and failed bind cleanup
+PASS concurrent TCP requests complete, close releases listener
+PASS bounded socket overload returns busy and listener recovers
+24 test groups passed
+Repeat 2
+PASS generated token strength and PIN hash
+PASS no/malformed/wrong token rejected without action
+PASS all routes and methods
+PASS brightness limits / malformed exact schema
+PASS strict HTTP framing
+PASS origin allowlist
+PASS screen policy charging wake 15 seconds
+PASS screen policy manual wake and touch 2 minutes
+PASS screen policy 50 simulated cycles
+PASS public addresses rejected
+PASS duplicate wake broadcasts do not extend grace
+PASS charger race and real touch precedence
+PASS failed physical off retries with bounded backoff
+PASS maintenance lease expires, extends, and closes
+PASS daily refresh schedule tolerates invalid config and once-per-day
+PASS screen command and local test mutually exclude across threads
+PASS dashboard stale finish rejected after error; retry bounded
+PASS validated settings draft and origin corner cases
+PASS strict host, controls and UTF-8; JSON whitespace
+PASS token rotation immediately rejects old token
+PASS live loopback socket API
+PASS transactional TCP bind, listener replacement and failed bind cleanup
+PASS concurrent TCP requests complete, close releases listener
+PASS bounded socket overload returns busy and listener recovers
+24 test groups passed
+Repeat 3
+PASS generated token strength and PIN hash
+PASS no/malformed/wrong token rejected without action
+PASS all routes and methods
+PASS brightness limits / malformed exact schema
+PASS strict HTTP framing
+PASS origin allowlist
+PASS screen policy charging wake 15 seconds
+PASS screen policy manual wake and touch 2 minutes
+PASS screen policy 50 simulated cycles
+PASS public addresses rejected
+PASS duplicate wake broadcasts do not extend grace
+PASS charger race and real touch precedence
+PASS failed physical off retries with bounded backoff
+PASS maintenance lease expires, extends, and closes
+PASS daily refresh schedule tolerates invalid config and once-per-day
+PASS screen command and local test mutually exclude across threads
+PASS dashboard stale finish rejected after error; retry bounded
+PASS validated settings draft and origin corner cases
+PASS strict host, controls and UTF-8; JSON whitespace
+PASS token rotation immediately rejects old token
+PASS live loopback socket API
+PASS transactional TCP bind, listener replacement and failed bind cleanup
+PASS concurrent TCP requests complete, close releases listener
+PASS bounded socket overload returns busy and listener recovers
+24 test groups passed
+Repeat 4
+PASS generated token strength and PIN hash
+PASS no/malformed/wrong token rejected without action
+PASS all routes and methods
+PASS brightness limits / malformed exact schema
+PASS strict HTTP framing
+PASS origin allowlist
+PASS screen policy charging wake 15 seconds
+PASS screen policy manual wake and touch 2 minutes
+PASS screen policy 50 simulated cycles
+PASS public addresses rejected
+PASS duplicate wake broadcasts do not extend grace
+PASS charger race and real touch precedence
+PASS failed physical off retries with bounded backoff
+PASS maintenance lease expires, extends, and closes
+PASS daily refresh schedule tolerates invalid config and once-per-day
+PASS screen command and local test mutually exclude across threads
+PASS dashboard stale finish rejected after error; retry bounded
+PASS validated settings draft and origin corner cases
+PASS strict host, controls and UTF-8; JSON whitespace
+PASS token rotation immediately rejects old token
+PASS live loopback socket API
+PASS transactional TCP bind, listener replacement and failed bind cleanup
+PASS concurrent TCP requests complete, close releases listener
+PASS bounded socket overload returns busy and listener recovers
+24 test groups passed
+Repeat 5
+PASS generated token strength and PIN hash
+PASS no/malformed/wrong token rejected without action
+PASS all routes and methods
+PASS brightness limits / malformed exact schema
+PASS strict HTTP framing
+PASS origin allowlist
+PASS screen policy charging wake 15 seconds
+PASS screen policy manual wake and touch 2 minutes
+PASS screen policy 50 simulated cycles
+PASS public addresses rejected
+PASS duplicate wake broadcasts do not extend grace
+PASS charger race and real touch precedence
+PASS failed physical off retries with bounded backoff
+PASS maintenance lease expires, extends, and closes
+PASS daily refresh schedule tolerates invalid config and once-per-day
+PASS screen command and local test mutually exclude across threads
+PASS dashboard stale finish rejected after error; retry bounded
+PASS validated settings draft and origin corner cases
+PASS strict host, controls and UTF-8; JSON whitespace
+PASS token rotation immediately rejects old token
+PASS live loopback socket API
+PASS transactional TCP bind, listener replacement and failed bind cleanup
+PASS concurrent TCP requests complete, close releases listener
+PASS bounded socket overload returns busy and listener recovers
+24 test groups passed

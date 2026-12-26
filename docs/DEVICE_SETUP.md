@@ -14,7 +14,7 @@ No action on real tablet has been authorized or performed; instructions are not 
 
 ## Non-owner trial (separate approval to connect and install)
 1. Back up Tasker exports, Companion server config, local photos/files, verify account recovery, Wi-Fi and HA login. Charge tablet. Enable developer options, USB debugging and authorize your own PC only if approved; confirm specific serial with adb devices -l.
-2. Verify APK SHA-256, then adb -s <serial> install OfficePanelKiosk-0.1.0.apk. Open app, configure exact dashboard URL, PIN, log into HA in WebView.
+2. Verify APK SHA-256, then adb -s <serial> install OfficePanelKiosk-0.2.0.apk. Open app, configure exact dashboard URL, PIN, log into HA in WebView.
 3. Five taps top-right + PIN. Enable Device Admin and battery exemption in settings; notification permission on API 33+. Screen lock None only if separately approved; secure lock prevents remote direct wake. Test five-second off/on button. Non-owner = fullscreen only, no real kiosk lock.
 4. Samsung One UI Android 11 (menu names vary): Settings > Battery and device care > Battery > Background usage limits; remove kiosk from Sleeping/Deep sleeping apps, add Never sleeping apps if offered. Settings > Apps > Office Panel Kiosk > Battery: allow background activity/unrestricted if offered. Settings > Apps > Special access > Optimize battery usage: disable optimization for kiosk. Do not change other apps.
 5. Reserve LAN IP, securely pass token to HA agent; run acceptance cycles and prolonged tests.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — 2026-12-26 — stability / QOL candidate
+- Same package, signing certificate and preference keys; versionCode 2, centralized release version.
+- Serialize screen actions with bounded conflict instead of worker backlog; confirm physical OFF; cancel wake pulse promptly; fix duplicate power broadcasts and back off failed auto-off.
+- Self-healing API listener, bounded socket queue, absolute read deadline, Host/UTF-8/header validation; prepare replacement port before saving settings.
+- Atomic settings commit, PIN hashing/cookie flush off UI thread, idle PIN-protected maintenance session, masked/reveal/copy token, LAN endpoint, slider, optional daily refresh, reload and diagnostics.
+- WebView load state machine, stale callback protection, retry now, reconnect only if failed, retry deferred during sleep, hung renderer watchdog (API29+) and crash backoff.
+- Shared owner release cleanup, report unconfirmed lock, service-owned screen test; additive status fields and explicit 409 conflicts.
+- Expanded JVM + live TCP regression tests; real Android / Samsung acceptance still outstanding.
+
 ## 0.1.0 — 2026-12-26 — validation candidate
 - Single-dashboard immersive WebView, browser storage, origin allowlist and TLS rejection.
 - Device Admin physical-off and foreground wake; Device Owner Lock Task / HOME and protected release.

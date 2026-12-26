@@ -1,4 +1,5 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+val kioskVersion = java.util.Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
 android {
     namespace = "com.officepanel.kiosk"
     compileSdk = 36
@@ -6,8 +7,8 @@ android {
         applicationId = "com.officepanel.kiosk"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = kioskVersion.getProperty("versionCode").toInt()
+        versionName = kioskVersion.getProperty("versionName")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

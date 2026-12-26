@@ -16,6 +16,10 @@ import android.webkit.*
 import android.widget.*
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.net.NetworkInterface
+import java.net.Inet4Address
+import java.net.ServerSocket
 
 class MainActivity:Activity(){
     lateinit var config:Config
@@ -32,9 +36,25 @@ class MainActivity:Activity(){
     private var settings:ScrollView?=null
     private var pinDialog:AlertDialog?=null
     @Volatile private var origin:Origin?=null
-    private var attempt=0
-    private var generation=0
-    private var failed=false
+    private val recovery=DashboardRecovery()
+    private val rendererBackoff=Backoff(2000,60_000)
+    private var retryRunnable:Runnable?=null
+    private var timeoutRunnable:Runnable?=null
+    private var rendererCheck:Runnable?=null
+    private var rendererHealthyAt=0L
+    private lateinit var retryButton:Button
+    private val maintenance=MaintenanceLease()
+    private var permissionFlow=false
+    private var sensitiveDialog:AlertDialog?=null
+    private var savePending=false
+    private var statusView:TextView?=null
+    private var lastStatusAt=0L
+    val maintenanceActive get()=settings!=null && config.hasPin && maintenance.active(SystemClock.elapsedRealtime())
+    val maintenanceRemaining get()=if(maintenanceActive)maintenance.remaining(SystemClock.elapsedRealtime()) else 0L
+    val dashboardState get()=recovery.phase.wire
+    private val idleCheck=object:Runnable{
+        override fun run(){expireSettings();if(settings!=null && config.hasPin)handler.postDelayed(this,1000)}
+    }
     private var lastTap=0L
     private var tapCount=0
     private var downX=0f
@@ -57,15 +77,17 @@ class MainActivity:Activity(){
         root=FrameLayout(this).apply { setBackgroundColor(Color.rgb(16,29,37)) }
         setContentView(root)
         actualOn=pm.isInteractive
-        createWeb()
         overlay=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setBackgroundColor(Color.rgb(16,29,37)); setPadding(dp(20),dp(20),dp(20),dp(20)) }
         message=TextView(this).apply { textSize=22f; setTextColor(Color.WHITE); gravity=Gravity.CENTER }
         overlay.addView(message)
         overlay.addView(TextView(this).apply { text="Office Panel Kiosk  •  Tap top-right corner 5 times for settings"; textSize=14f; gravity=Gravity.CENTER; setTextColor(0xffa5bfc7.toInt()); setPadding(0,dp(12),0,0) })
+        retryButton=Button(this).apply{text="Retry now";isAllCaps=false;visibility=View.GONE;setOnClickListener{if(recovery.phase==DashboardPhase.RETRY)loadDashboard()}}
+        overlay.addView(retryButton)
         root.addView(overlay,FrameLayout.LayoutParams(-1,-1))
         immersive()
-        if(config.configured) { loadDashboard(); if(config.enabled) startControl(); else showMessage("Control service paused. Open settings to resume.") }
-        else showSettings(first=true)
+        if(config.configured) { loadDashboard(); if(config.enabled) startControl() }
+        else if(config.hasPin)showMessage("Configuration needs attention. Tap top-right five times to unlock settings.")
+        else {showMessage("Set up Office Panel Kiosk");showSettings(first=true)}
         applyBrightness()
         if(config.managed && config.configured && config.enabled) ensureLock()
         KioskService.instance?.attach(this)
@@ -77,16 +99,31 @@ class MainActivity:Activity(){
         immersive()
     }
     override fun onResume(){
-        super.onResume(); isInForeground=true; immersive()
-        if(!leaving && config.managed && config.enabled && !settingsOpen) ensureLock()
+        super.onResume(); isInForeground=true;permissionFlow=false;immersive()
+        if(!leaving && config.managed && config.enabled)ensureLock()
+        if(config.configured && config.enabled && KioskService.instance==null)startControl()
         applyScreenState(pm.isInteractive,config.desired)
+        statusView?.text=permissionText()
     }
-    override fun onPause(){ isInForeground=false; web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onPause(){
+        isInForeground=false
+        if(!refreshingWhileOff)web?.onPause()
+        pinDialog?.dismiss();sensitiveDialog?.dismiss()
+        if(!permissionFlow && config.hasPin)closeSettings()
+        if(web!=null)CookieFlush.request()
+        super.onPause()
+    }
     override fun onDestroy(){
-        leaving=true; handler.removeCallbacksAndMessages(null); pinDialog?.dismiss(); worker.shutdownNow()
-        web?.let { root.removeView(it); it.stopLoading(); it.destroy() }; web=null
+        leaving=true;handler.removeCallbacksAndMessages(null);pinDialog?.dismiss();sensitiveDialog?.dismiss();worker.shutdownNow()
+        val old=web;web=null;old?.let{root.removeView(it);runCatching{it.stopLoading();it.destroy()}}
         if(current===this) current=null
         super.onDestroy()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        permissionFlow=false
+        if(isInForeground && config.managed)ensureLock()
+        statusView?.text=permissionText()
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){ super.onWindowFocusChanged(hasFocus); if(hasFocus) immersive() }
     @Suppress("DEPRECATION") private fun immersive(){
@@ -96,8 +133,12 @@ class MainActivity:Activity(){
         } else window.decorView.systemUiVisibility= (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
     @Deprecated("Legacy back handling is intentional for kiosk")
-    override fun onBackPressed(){ if(settingsOpen){ pinDialog?.dismiss(); closeSettings() } }
+    override fun onBackPressed(){
+        if(pinDialog?.isShowing==true){pinDialog?.dismiss();return}
+        if(settingsOpen && config.hasPin)closeSettings()
+    }
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if(settings!=null && config.hasPin)maintenance.touch(SystemClock.elapsedRealtime())
         if(event.actionMasked==MotionEvent.ACTION_DOWN) { downX=event.x; downY=event.y; KioskService.instance?.touched() }
         if(event.actionMasked==MotionEvent.ACTION_MOVE || event.actionMasked==MotionEvent.ACTION_UP) KioskService.instance?.touched()
         val result=super.dispatchTouchEvent(event)
@@ -119,28 +160,36 @@ class MainActivity:Activity(){
             runCatching { startForegroundService(Intent(this,KioskService::class.java)) }.onFailure { SafeLog.add("Unable to start receiver") }
         }
     }
+    fun cancelWake(){wakingUntil=0;setTurnScreenOn(false);setShowWhenLocked(false)}
+    fun expireWakeRequest(){if(wakingUntil!=0L && SystemClock.elapsedRealtime()>=wakingUntil)cancelWake()}
+    fun expireSettings(){
+        if(settings!=null && config.hasPin && !savePending && !maintenanceActive)closeSettings()
+        val now=SystemClock.elapsedRealtime()
+        if(statusView!=null && now-lastStatusAt>=3000){statusView?.text=permissionText();lastStatusAt=now}
+    }
     fun prepareWake(){
         if(!config.configured) return
         wakingUntil=SystemClock.elapsedRealtime()+5000
         setTurnScreenOn(true)
         if(owner) setShowWhenLocked(true)
-        pinDialog?.dismiss(); closeSettings(); immersive()
+        pinDialog?.dismiss();sensitiveDialog?.dismiss();closeSettings(); immersive()
     }
     fun applyBrightness(){ window.attributes=window.attributes.apply { screenBrightness=(config.brightness.coerceAtLeast(1)/100f) } }
     fun applyScreenState(on:Boolean,desired:Boolean) {
+        val changed=actualOn!=on
         actualOn=on
-        if(on || desired) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if(!on) {
-            if(SystemClock.elapsedRealtime()>=wakingUntil){ setTurnScreenOn(false); setShowWhenLocked(false) }
-            if(config.configured){ pinDialog?.dismiss(); closeSettings() }
+        if(on || desired)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if(!on){
+            expireWakeRequest()
+            if(config.hasPin){pinDialog?.dismiss();sensitiveDialog?.dismiss();closeSettings()}
             web?.visibility=View.INVISIBLE
-            if(!refreshingWhileOff) web?.onPause()
-        } else {
-            refreshingWhileOff=false
-            setTurnScreenOn(false); setShowWhenLocked(false)
+            if(!refreshingWhileOff)web?.onPause()
+        }else{
+            cancelWake()
             web?.visibility=View.VISIBLE
             web?.onResume()
-            if(isInForeground) immersive()
+            if(changed && recovery.phase==DashboardPhase.RETRY)scheduleRetry(300)
+            if(isInForeground)immersive()
         }
     }
     @Suppress("DEPRECATION")
@@ -150,6 +199,7 @@ class MainActivity:Activity(){
             override fun startActionMode(callback:ActionMode.Callback?):ActionMode?=null
             override fun startActionMode(callback:ActionMode.Callback?,type:Int):ActionMode?=null
         }
+        try{
         w.setBackgroundColor(Color.rgb(16,29,37))
         w.settings.apply {
             javaScriptEnabled=true; domStorageEnabled=true
@@ -174,78 +224,136 @@ class MainActivity:Activity(){
                 return null
             }
             override fun onPageStarted(view:WebView,url:String?,favicon:android.graphics.Bitmap?){
-                if(view!==web) return
-                if(url!=null && !allowed(url)){ view.stopLoading(); failLoad("Navigation blocked"); return }
-                dashboardLoaded=false; failed=false
+                if(view!==web || url==null || leaving)return
+                if(!allowed(url)){view.stopLoading();failLoad("Navigation blocked");return}
+                // A delayed callback from a failed request must not cancel its pending retry.
+                if(recovery.phase==DashboardPhase.RETRY)return
+                val wasLoading=recovery.phase==DashboardPhase.LOADING
+                dashboardLoaded=false
+                val id=recovery.started(url)
+                if(!wasLoading)scheduleTimeout(id)
             }
             override fun onPageFinished(view:WebView,url:String?){
-                if(view!==web || failed || url==null || !allowed(url)) return
-                // A successful HTML document may be HA login; we do not inspect credentials or DOM contents.
-                dashboardLoaded=true; attempt=0; generation++
+                if(view!==web || leaving || url==null || !allowed(url) || !recovery.canFinish(url) || view.url!=url)return
+                recovery.ready();dashboardLoaded=true
+                clearLoadCallbacks()
+                rendererHealthyAt=SystemClock.elapsedRealtime()
                 overlay.visibility=View.GONE
                 view.evaluateJavascript("""(function(){if(!document.getElementById('opk-select')){var s=document.createElement('style');s.id='opk-select';s.textContent='*:not(input):not(textarea){-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}';document.head.appendChild(s)}})()""",null)
-                CookieManager.getInstance().flush()
-                if(!actualOn){ refreshingWhileOff=false; view.onPause() }
+                CookieFlush.request()
+                refreshingWhileOff=false
+                if(!actualOn || !isInForeground)view.onPause()
             }
             override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){
-                if(view===web && request.isForMainFrame) failLoad("Main page unavailable")
+                if(view===web && request.isForMainFrame && recovery.phase==DashboardPhase.LOADING)failLoad("Main page unavailable")
             }
             override fun onReceivedHttpError(view:WebView,request:WebResourceRequest,errorResponse:WebResourceResponse){
-                if(view===web && request.isForMainFrame) failLoad("Main page HTTP error")
+                if(view===web && request.isForMainFrame && recovery.phase==DashboardPhase.LOADING)failLoad("Main page HTTP error")
             }
             override fun onReceivedSslError(view:WebView,handler:SslErrorHandler,error:SslError){
-                handler.cancel(); if(view===web && origin?.allows(error.url)==true) failLoad("TLS certificate rejected")
+                handler.cancel()
+                if(view===web && origin?.allows(error.url)==true && recovery.phase==DashboardPhase.LOADING)failLoad("TLS certificate rejected")
             }
             override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean {
-                if(view!==web) return true
+                if(view!==web)return true
                 SafeLog.add("WebView renderer exited")
-                root.removeView(view); view.destroy(); web=null; dashboardLoaded=false
-                createWeb(); failLoad("WebView restarted"); return true
+                clearLoadCallbacks();cancelRendererCheck()
+                root.removeView(view);web=null;runCatching{view.destroy()};dashboardLoaded=false
+                if(leaving)return true
+                if(rendererHealthyAt>0 && SystemClock.elapsedRealtime()-rendererHealthyAt>60_000)rendererBackoff.reset()
+                recovery.invalidate()
+                failLoad("WebView restarted",rendererBackoff.take())
+                return true
+            }
+        }
+        if(Build.VERSION.SDK_INT>=29) w.webViewRenderProcessClient=object:WebViewRenderProcessClient(){
+            override fun onRenderProcessUnresponsive(view:WebView,renderer:WebViewRenderProcess?){
+                if(view!==web || rendererCheck!=null || !actualOn || leaving)return
+                SafeLog.add("WebView renderer not responding")
+                val check=Runnable{
+                    rendererCheck=null
+                    if(view===web && actualOn && !leaving){
+                        if(renderer?.terminate()!=true){recovery.invalidate();failLoad("WebView not responding")}
+                    }
+                }
+                rendererCheck=check
+                handler.postDelayed(check,20_000)
+            }
+            override fun onRenderProcessResponsive(view:WebView,renderer:WebViewRenderProcess?){
+                if(view===web)cancelRendererCheck()
             }
         }
         root.addView(w,0,FrameLayout.LayoutParams(-1,-1))
         web=w
-        if(!actualOn) w.visibility=View.INVISIBLE
+        if(!actualOn)w.visibility=View.INVISIBLE
+        }catch(e:Exception){root.removeView(w);runCatching{w.destroy()};if(web===w)web=null;throw e}
     }
-    private fun showMessage(s:String){ message.text=s; overlay.visibility=View.VISIBLE }
+    private fun showMessage(s:String, retry:Boolean=false){message.text=s;retryButton.visibility=if(retry)View.VISIBLE else View.GONE;overlay.visibility=View.VISIBLE}
+    private fun clearLoadCallbacks(){retryRunnable?.let(handler::removeCallbacks);retryRunnable=null;timeoutRunnable?.let(handler::removeCallbacks);timeoutRunnable=null}
+    private fun cancelRendererCheck(){rendererCheck?.let(handler::removeCallbacks);rendererCheck=null}
+    private fun scheduleTimeout(id:Int){
+        timeoutRunnable?.let(handler::removeCallbacks)
+        val t=Runnable{if(recovery.current(id) && recovery.phase==DashboardPhase.LOADING)failLoad("Page load timed out")}
+        timeoutRunnable=t;handler.postDelayed(t,35_000)
+    }
     private fun loadDashboard(){
-        if(!config.configured) return
+        if(!config.configured || leaving)return
+        clearLoadCallbacks()
         origin=Origin.parse(config.url)
-        dashboardLoaded=false; failed=false; generation++
-        val id=generation
+        dashboardLoaded=false
+        val id=recovery.begin()
         showMessage("Connecting to Home Assistant")
-        web?.loadUrl(config.url)
-        handler.postDelayed({ if(id==generation && !dashboardLoaded) failLoad("Page load timed out") },35_000)
+        try {
+            if(web==null)createWeb()
+            web?.stopLoading()
+            if(!actualOn){refreshingWhileOff=true;web?.onResume()}
+            web?.loadUrl(config.url)
+            scheduleTimeout(id)
+        }catch(_:Exception){failLoad("WebView unavailable")}
     }
-    private fun failLoad(reason:String){
-        if(failed) return
-        failed=true; dashboardLoaded=false
+    private fun scheduleRetry(delay:Long){
+        retryRunnable?.let(handler::removeCallbacks);retryRunnable=null
+        if(!actualOn || leaving || recovery.phase!=DashboardPhase.RETRY)return
+        val id=recovery.generation
+        val task=Runnable{
+            retryRunnable=null
+            if(recovery.current(id) && recovery.phase==DashboardPhase.RETRY && actualOn && !leaving){
+                if(settingsOpen){scheduleRetry(2000)}else loadDashboard()
+            }
+        }
+        retryRunnable=task;handler.postDelayed(task,delay)
+    }
+    private fun failLoad(reason:String,minimumDelay:Long=0){
+        val delay=recovery.fail() ?: return
+        dashboardLoaded=false;clearLoadCallbacks()
+        runCatching{web?.stopLoading()}
         SafeLog.add(reason)
-        if(!actualOn){ refreshingWhileOff=false; web?.onPause() }
-        showMessage("Connecting to Home Assistant")
-        val id=++generation
-        val delay=(2_000L shl attempt.coerceAtMost(5)).coerceAtMost(60_000)
-        attempt++
-        handler.postDelayed({ if(id==generation && !dashboardLoaded && !leaving) { web?.stopLoading(); loadDashboard() } },delay)
+        refreshingWhileOff=false
+        if(!actualOn)web?.onPause()
+        showMessage("Connecting to Home Assistant\n$reason",true)
+        scheduleRetry(maxOf(delay,minimumDelay))
     }
-    fun reloadDashboard(whileOff:Boolean=false){
-        if(!config.configured) return
-        if(whileOff){ refreshingWhileOff=true; web?.onResume() }
-        attempt=0; loadDashboard()
+    fun networkAvailable(){
+        if(recovery.phase==DashboardPhase.RETRY && actualOn)scheduleRetry(1500)
+    }
+    fun reloadDashboard(whileOff:Boolean=false):Boolean{
+        if(!config.configured || leaving || recovery.phase==DashboardPhase.LOADING)return false
+        if(whileOff){refreshingWhileOff=true;web?.onResume()}
+        recovery.resetBackoff();loadDashboard();return true
     }
     private fun askPin(){
         if(!config.hasPin){ showSettings(true); return }
-        if(pinDialog?.isShowing==true) return
-        val input=EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD; hint="PIN" }
+        if(pinDialog?.isShowing==true || settings!=null || leaving) return
+        val input=EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD; hint="PIN";importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO }
         val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),0,dp(22),0); addView(input) }
         val dialog=AlertDialog.Builder(this).setTitle("Unlock settings").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Unlock",null).create()
         pinDialog=dialog
         dialog.setOnDismissListener { pinDialog=null; immersive() }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if(config.lockedMs()>0){input.error="Try again in 30 seconds";return@setOnClickListener}
+            if(config.lockedMs()>0){input.error="Try again in "+((config.lockedMs()+999)/1000)+" seconds";return@setOnClickListener}
             val candidate=input.text.toString()
-            if(!candidate.matches(Regex("[0-9]{4,12}"))){input.error="Invalid PIN";return@setOnClickListener}
+            if(!SettingsValidation.pinOk(candidate)){input.error="Invalid PIN";return@setOnClickListener}
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
             worker.execute {
                 val valid=runCatching { config.checkPin(candidate) }.getOrDefault(false)
@@ -259,88 +367,193 @@ class MainActivity:Activity(){
     }
     private fun field(p:LinearLayout,label:String,value:String,hint:String="",type:Int=InputType.TYPE_CLASS_TEXT):EditText {
         p.addView(TextView(this).apply {text=label; textSize=14f; setTextColor(0xffb2cbd1.toInt()); setPadding(0,dp(10),0,0)})
-        return EditText(this).apply { setText(value); this.hint=hint; inputType=type; isSingleLine=true; p.addView(this,LinearLayout.LayoutParams(-1,-2)) }
+        return EditText(this).apply { setText(value); this.hint=hint; inputType=type; isSingleLine=true; importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO; p.addView(this,LinearLayout.LayoutParams(-1,-2)) }
     }
     private fun button(p:LinearLayout,label:String,act:()->Unit):Button=Button(this).apply {text=label; isAllCaps=false; setOnClickListener { act() }; p.addView(this)}
     private fun note(p:LinearLayout,value:String)=TextView(this).apply { text=value; textSize=15f; setTextColor(0xffcad8da.toInt()); setPadding(0,dp(8),0,dp(8)); p.addView(this) }
+    private fun heading(p:LinearLayout,title:String){note(p,title).apply{textSize=19f;setTextColor(0xff8fdecf.toInt());setPadding(0,dp(20),0,dp(4))}}
+    private fun confirm(title:String,body:String,positive:String,act:()->Unit){
+        sensitiveDialog?.dismiss()
+        val d=AlertDialog.Builder(this).setTitle(title).setMessage(body).setNegativeButton("Cancel",null)
+            .setPositiveButton(positive){_,_->if(settings!=null && maintenanceActive)act()}.create()
+        sensitiveDialog=d;d.setOnDismissListener{if(sensitiveDialog===d)sensitiveDialog=null};d.show()
+    }
+    private fun copyText(label:String,value:String,sensitive:Boolean=false){
+        val clip=ClipData.newPlainText(label,value)
+        if(sensitive)clip.description.extras=PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true)}
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        Toast.makeText(this,if(sensitive)"Token copied — clear clipboard after use" else "Copied",Toast.LENGTH_SHORT).show()
+    }
+    private fun apiAddress():String?=runCatching{
+        NetworkInterface.getNetworkInterfaces().toList().filter{it.isUp && !it.isLoopback && !it.name.startsWith("tun") && !it.name.startsWith("ppp")}
+            .flatMap{it.inetAddresses.toList()}.filterIsInstance<Inet4Address>().firstOrNull{it.isSiteLocalAddress}
+            ?.let{"http://${it.hostAddress}:${config.port}/api/v1"}
+    }.getOrNull()
+    private fun startPermission(intent:Intent){
+        maintenance.begin(SystemClock.elapsedRealtime())
+        permissionFlow=true;temporarilyUnlock()
+        runCatching{startActivity(intent)}.onFailure{
+            permissionFlow=false;ensureLock()
+            Toast.makeText(this,"Permission screen unavailable",Toast.LENGTH_LONG).show()
+        }
+    }
     private fun showSettings(first:Boolean){
-        if(settings!=null) return
-        val scroll=ScrollView(this).apply { setBackgroundColor(0xff101d25.toInt()); isFillViewport=true }
-        val p=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(26),dp(16),dp(26),dp(26)) }
-        scroll.addView(p); root.addView(scroll,FrameLayout.LayoutParams(-1,-1)); settings=scroll
-        note(p,if(first) "Office Panel Kiosk — first setup" else "Office Panel Kiosk — settings").textSize=24f
-        if(!first) button(p,"Return to dashboard"){closeSettings()}
+        if(settings!=null)return
+        val scroll=ScrollView(this).apply{setBackgroundColor(0xff101d25.toInt());isFillViewport=true}
+        val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(26),dp(16),dp(26),dp(26))}
+        scroll.addView(p);root.addView(scroll,FrameLayout.LayoutParams(-1,-1));settings=scroll
+        if(!first){
+            maintenance.begin(SystemClock.elapsedRealtime())
+            handler.removeCallbacks(idleCheck);handler.post(idleCheck)
+        }
+        note(p,if(first)"Office Panel Kiosk — first setup" else "Office Panel Kiosk — settings").textSize=24f
+        if(!first){
+            note(p,"HA commands are paused while settings are open. Settings close after 5 minutes without touch.")
+            button(p,"Return to dashboard"){closeSettings()}
+            heading(p,"Device status")
+            statusView=note(p,permissionText())
+            button(p,"Refresh permission status"){statusView?.text=permissionText()}
+        }
+        heading(p,"Dashboard")
         val url=field(p,"Home Assistant dashboard URL",config.url,"http://your-ha.local:8123/dashboard/office",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val port=field(p,"Local API port",config.port.toString(),"2324",InputType.TYPE_CLASS_NUMBER)
-        val pin=field(p,if(first) "Create PIN (4–12 digits)" else "New PIN (leave blank to keep)","","",InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        val confirm=field(p,"Confirm new PIN","","",InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        note(p,"HTTP is unencrypted. Use HTTPS if your Home Assistant supports it.")
+        val daily=CheckBox(this).apply{text="Refresh daily while the display is off";isChecked=config.dailyEnabled;p.addView(this)}
         val refresh=field(p,"Daily refresh time (HH:mm)",config.refresh,"04:30")
-        val bright=field(p,"Brightness (0–100)",config.brightness.toString(),"70",InputType.TYPE_CLASS_NUMBER)
-        val result=note(p,"")
-        button(p,"Save settings"){
-            val target=url.text.toString().trim(); val newPort=port.text.toString().toIntOrNull()
-            val newPin=pin.text.toString(); val check=confirm.text.toString()
-            val r=refresh.text.toString().trim(); val b=bright.text.toString().toIntOrNull()
-            if(Origin.parse(target)==null){url.error="Enter a valid http:// or https:// URL";return@button}
-            if(newPort==null || newPort !in 1024..65535){port.error="Use port 1024–65535";return@button}
-            if((first || newPin.isNotEmpty() || check.isNotEmpty()) && (!newPin.matches(Regex("[0-9]{4,12}")) || newPin!=check)){pin.error="PINs must match (4–12 digits)";return@button}
-            if(!r.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))){refresh.error="Use HH:mm";return@button}
-            if(b==null || b !in 0..100){bright.error="Use 0–100";return@button}
-            val previous=config.port
-            if(newPin.isNotEmpty()) config.setPin(newPin)
-            val changed=config.url!=target
-            config.url=target; config.port=newPort; config.refresh=r; config.brightness=b; config.enabled=true; leaving=false
-            if(KioskService.instance?.restartServer()==false){ config.port=previous; result.text="New port unavailable; previous port retained"; port.setText(previous.toString()); startControl(); if(changed) reloadDashboard(); return@button }
-            startControl(); applyBrightness()
-            if(changed || !dashboardLoaded) reloadDashboard()
-            closeSettings()
-        }
-        if(first) return
-        val tokenText=note(p,"API Bearer token\n"+config.token).apply { setTextIsSelectable(true) }
-        button(p,"Rotate API token"){
-            AlertDialog.Builder(this).setTitle("Rotate token?").setMessage("The old HA token will immediately stop working.").setNegativeButton("Cancel",null).setPositiveButton("Rotate"){_,_->tokenText.text="API Bearer token\n"+config.rotateToken()}.show()
-        }
-        val state=note(p,permissionText())
-        button(p,"Refresh permission status"){state.text=permissionText()}
-        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) button(p,"Allow persistent notification"){requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),12)}
-        if(!dpm.isAdminActive(admin)) button(p,"Enable screen-off permission (Device Admin)"){
-            temporarilyUnlock()
-            runCatching { startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,admin).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Required to turn the physical screen off.")) }
-        }
-        if(!pm.isIgnoringBatteryOptimizations(packageName)) button(p,"Allow unrestricted battery usage"){
-            temporarilyUnlock()
-            runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:$packageName"))) }
-        }
-        if(owner && !config.managed) button(p,"Activate full Device Owner kiosk"){ activateKiosk(); state.text=permissionText() }
-        button(p,"Test screen off for 5 seconds, then on"){
-            val s=KioskService.instance
-            if(s==null){result.text="Control service unavailable";return@button}
-            closeSettings()
-            worker.execute {
-                val off=runCatching { s.screen(false) }.getOrNull()
-                Thread.sleep(5000)
-                val on=runCatching { s.screen(true) }.getOrNull()
-                SafeLog.add("Screen test: off=${off?.code ?: 0}, on=${on?.code ?: 0}")
+        val brightLabel=note(p,"Brightness: ${config.brightness}%")
+        val bright=SeekBar(this).apply{max=100;progress=config.brightness.coerceIn(0,100);p.addView(this)}
+        bright.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){brightLabel.text="Brightness: $progress%"}
+            override fun onStartTrackingTouch(seekBar:SeekBar?){}
+            override fun onStopTrackingTouch(seekBar:SeekBar?){}
+        })
+        heading(p,"Screen control API")
+        val port=field(p,"Local API port",config.port.toString(),"2324",InputType.TYPE_CLASS_NUMBER)
+        if(!first){
+            val address=note(p,apiAddress() ?: "No private IPv4 address detected")
+            button(p,"Copy API address"){val a=apiAddress();address.text=a ?: "No private IPv4 address detected";if(a!=null)copyText("Office Panel API",a)}
+            val tokenText=note(p,"API Bearer token: hidden")
+            button(p,"Reveal / hide token"){
+                if(tokenText.text=="API Bearer token: hidden")runCatching{tokenText.text="API Bearer token\n"+config.token}
+                    .onFailure{tokenText.text="Token unavailable"}
+                else tokenText.text="API Bearer token: hidden"
+            }
+            button(p,"Copy token"){
+                confirm("Copy secret?","Clipboard content may be visible to other apps, especially on older Android. Clear it after use.","Copy"){
+                    runCatching{copyText("Office Panel token",config.token,true)}.onFailure{Toast.makeText(this,"Could not copy token",Toast.LENGTH_SHORT).show()}
+                }
+            }
+            button(p,"Rotate API token"){
+                confirm("Rotate token?","The old HA token will immediately stop working.","Rotate"){
+                    runCatching{config.rotateToken()}.onSuccess{tokenText.text="API Bearer token: hidden";Toast.makeText(this,"Token rotated",Toast.LENGTH_SHORT).show()}
+                        .onFailure{Toast.makeText(this,"Token could not be saved",Toast.LENGTH_LONG).show()}
+                }
             }
         }
-        button(p,"Release kiosk / Device Owner"){
-            AlertDialog.Builder(this).setTitle("Release this device?").setMessage("Stops kiosk lock and local screen control, clears the persistent home app and removes Device Owner if active. Your HA login and app settings are kept.").setNegativeButton("Cancel",null).setPositiveButton("Release"){_,_->releaseDevice()}.show()
+        heading(p,"Settings PIN")
+        val pin=field(p,if(first)"Create PIN (4–12 digits)" else "New PIN (leave blank to keep)","","",InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        val confirmPin=field(p,"Confirm new PIN","","",InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        val result=note(p,"")
+        lateinit var save:Button
+        save=button(p,"Save settings"){
+            if(savePending)return@button
+            val target=url.text.toString().trim();val newPort=port.text.toString().trim().toIntOrNull()
+            val newPin=pin.text.toString();val check=confirmPin.text.toString()
+            val r=refresh.text.toString().trim()
+            if(!SettingsValidation.urlOk(target)){url.error="Enter a valid HTTP(S) URL";return@button}
+            if(!SettingsValidation.portOk(newPort)){port.error="Use port 1024–65535";return@button}
+            if((!config.hasPin || newPin.isNotEmpty() || check.isNotEmpty()) && (!SettingsValidation.pinOk(newPin) || newPin!=check)){pin.error="PINs must match (4–12 digits)";return@button}
+            if(!SettingsValidation.refreshOk(r)){refresh.error="Use HH:mm";return@button}
+            val draft=SettingsDraft(target,newPort!!,r,bright.progress,daily.isChecked)
+            val oldUrl=config.url
+            savePending=true;save.isEnabled=false;result.text="Saving…"
+            worker.execute{
+                val prepared=runCatching{
+                    // Only probe if service isn't available; running service binds candidate itself.
+                    if(KioskService.instance==null)ServerSocket(draft.port).use{}
+                    if(newPin.isNotEmpty())PinCredential.create(newPin)else null
+                }
+                runOnUiThread{
+                    savePending=false
+                    if(settings!==scroll || leaving)return@runOnUiThread
+                    save.isEnabled=true
+                    if(prepared.isFailure){result.text="Port or PIN unavailable. No settings changed.";return@runOnUiThread}
+                    val credential=prepared.getOrNull()
+                    val error=runCatching{
+                        val service=KioskService.instance
+                        if(service!=null)service.saveSettings(draft,credential)
+                        else if(config.save(draft,credential))null else "Could not save settings."
+                    }.getOrElse{"Could not save settings."}
+                    if(error!=null){result.text=error;return@runOnUiThread}
+                    pin.text.clear();confirmPin.text.clear()
+                    leaving=false
+                    startControl();applyBrightness()
+                    if(oldUrl!=target){
+                        // Isolate previous origin and callbacks while preserving the underlying cookie store.
+                        clearLoadCallbacks();cancelRendererCheck()
+                        web?.let{root.removeView(it);runCatching{it.stopLoading();it.destroy()}};web=null
+                        recovery.invalidate();recovery.resetBackoff();loadDashboard()
+                    }else if(!dashboardLoaded)reloadDashboard(!actualOn)
+                    closeSettings()
+                }
+            }
         }
-        note(p,"Recent events\n"+SafeLog.text())
+        if(first)return
+        heading(p,"Permissions & testing")
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            button(p,"Allow persistent notification"){
+                permissionFlow=true;temporarilyUnlock()
+                runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),12)}
+                    .onFailure{permissionFlow=false;ensureLock()}
+            }
+        button(p,"Enable screen-off permission (Device Admin)"){
+            if(dpm.isAdminActive(admin))Toast.makeText(this,"Already allowed",Toast.LENGTH_SHORT).show()
+            else startPermission(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,admin).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Required to turn the physical screen off."))
+        }
+        button(p,"Allow unrestricted battery usage"){
+            if(pm.isIgnoringBatteryOptimizations(packageName))Toast.makeText(this,"Already allowed",Toast.LENGTH_SHORT).show()
+            else startPermission(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:$packageName")))
+        }
+        button(p,"Reload dashboard"){closeSettings();if(!reloadDashboard(!actualOn))Toast.makeText(this,"Dashboard is already loading",Toast.LENGTH_SHORT).show()}
+        button(p,"Test screen off for 5 seconds, then on"){
+            val s=KioskService.instance
+            if(s==null || !dpm.isAdminActive(admin)){result.text="Control service or Device Admin unavailable";Toast.makeText(this,result.text,Toast.LENGTH_LONG).show();return@button}
+            if(!s.testScreen()){Toast.makeText(this,"Screen command already running",Toast.LENGTH_SHORT).show();return@button}
+            closeSettings()
+        }
+        if(owner && !config.managed)button(p,"Activate full Device Owner kiosk"){
+            confirm("Activate kiosk?","This replaces Android Home and starts Lock Task. Verify recovery before using on a physical device.","Activate"){activateKiosk()}
+        }
+        button(p,"Release kiosk / Device Owner"){
+            confirm("Release this device?","Stops local control, clears home preference and attempts Device Owner removal. HA login and app settings are kept.","Release"){releaseDevice()}
+        }
+        heading(p,"Diagnostics")
+        val log=note(p,SafeLog.text())
+        button(p,"Refresh recent events"){log.text=SafeLog.text()}
+        button(p,"Copy recent events"){copyText("Office Panel diagnostic events",SafeLog.text())}
     }
     private fun permissionText():String {
         val lock=getSystemService(ActivityManager::class.java).lockTaskModeState
-        return listOf("Device Owner: "+if(owner) "Active" else "Not active — full protection unavailable",
-            "Device Admin (physical off): "+if(dpm.isAdminActive(admin)) "Allowed" else "Missing",
+        val webPackage=runCatching{WebView.getCurrentWebViewPackage()?.versionName}.getOrNull() ?: "Unavailable"
+        return listOf(
+            "Dashboard: "+dashboardState,
+            "Device Owner: "+if(owner)"Active" else "Not active — full protection unavailable",
+            "Device Admin (physical off): "+if(dpm.isAdminActive(admin))"Allowed" else "Missing",
             "Lock Task: "+when(lock){ActivityManager.LOCK_TASK_MODE_LOCKED->"Locked";ActivityManager.LOCK_TASK_MODE_PINNED->"Screen pinning only";else->"Not locked"},
-            "Battery exemption: "+if(pm.isIgnoringBatteryOptimizations(packageName)) "Allowed" else "Missing",
-            "Local API: "+if(KioskService.instance?.isListening==true) "Listening (verify GET status)" else "Not listening",
-            "Secure system lock: "+if(getSystemService(KeyguardManager::class.java).isDeviceSecure) "Present — can prevent immediate wake" else "None",
-            "Notifications: "+if(getSystemService(NotificationManager::class.java).areNotificationsEnabled()) "Allowed" else "Disabled").joinToString("\n")
+            "Battery exemption: "+if(pm.isIgnoringBatteryOptimizations(packageName))"Allowed" else "Missing",
+            "Local API: "+if(KioskService.instance?.isListening==true)"Listening" else "Not listening",
+            "Secure system lock: "+if(getSystemService(KeyguardManager::class.java).isDeviceSecure)"Present — can prevent immediate wake" else "None",
+            "Notifications: "+if(getSystemService(NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Disabled",
+            "Android WebView: $webPackage",
+            "Settings timeout: ${maintenanceRemaining}s").joinToString("\n")
     }
     private fun closeSettings(){
-        settings?.let { root.removeView(it) }; settings=null
-        if(config.configured && config.managed && !leaving && isInForeground) ensureLock()
+        if(settings==null)return
+        if(!config.hasPin)return
+        sensitiveDialog?.dismiss()
+        settings?.let{root.removeView(it)};settings=null;statusView=null
+        maintenance.end();handler.removeCallbacks(idleCheck)
+        if(config.configured && config.managed && !leaving && isInForeground)ensureLock()
+        if(recovery.phase==DashboardPhase.RETRY && actualOn)scheduleRetry(1000)
         immersive()
     }
     private fun temporarilyUnlock(){ if(getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_LOCKED) runCatching { stopLockTask() } }
@@ -354,10 +567,17 @@ class MainActivity:Activity(){
             val filter=IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME); addCategory(Intent.CATEGORY_DEFAULT) }
             dpm.addPersistentPreferredActivity(admin,filter,home)
             config.managed=true; config.enabled=true; startControl(); closeSettings(); ensureLock()
-            SafeLog.add("Full kiosk activated")
+            handler.postDelayed({
+                if(config.managed && !leaving && getSystemService(ActivityManager::class.java).lockTaskModeState!=ActivityManager.LOCK_TASK_MODE_LOCKED){
+                    SafeLog.add("Lock Task activation not confirmed")
+                    Toast.makeText(this,"Lock Task not confirmed — open settings and review permissions",Toast.LENGTH_LONG).show()
+                }else if(config.managed)SafeLog.add("Full kiosk activated")
+            },1500)
         } catch(_:Exception){
             temporarilyUnlock()
-            runCatching { dpm.clearPackagePersistentPreferredActivities(admin,packageName); dpm.setLockTaskPackages(admin,emptyArray()); dpm.setKeyguardDisabled(admin,false) }
+            runCatching { dpm.clearPackagePersistentPreferredActivities(admin,packageName) }
+            runCatching { dpm.setLockTaskPackages(admin,emptyArray()) }
+            runCatching { dpm.setKeyguardDisabled(admin,false) }
             runCatching { packageManager.setComponentEnabledSetting(home,PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP) }
             config.managed=false
             Toast.makeText(this,"Kiosk activation failed. Check screen lock and Device Owner.",Toast.LENGTH_LONG).show()
@@ -367,26 +587,28 @@ class MainActivity:Activity(){
         if(owner && config.managed && config.enabled && dpm.isLockTaskPermitted(packageName) && getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_NONE)
             runCatching { startLockTask() }.onFailure { SafeLog.add("Lock Task could not start") }
     }
-    @Suppress("DEPRECATION") private fun releaseDevice(){
-        leaving=true; temporarilyUnlock(); config.managed=false; config.enabled=false; config.desired=true
-        stopService(Intent(this,KioskService::class.java))
-        val issues=mutableListOf<String>()
-        fun step(label:String, action:()->Unit){ runCatching { action() }.onFailure { issues.add(label) } }
-        if(owner){
-            step("Home preference"){ dpm.clearPackagePersistentPreferredActivities(admin,packageName) }
-            step("Lock Task allowlist"){ dpm.setLockTaskPackages(admin,emptyArray()) }
-            step("Keyguard policy"){ dpm.setKeyguardDisabled(admin,false) }
-            step("Device Owner removal"){ dpm.clearDeviceOwnerApp(packageName); check(!owner) }
-        }
-        if(!owner && dpm.isAdminActive(admin)) step("Device Admin removal"){dpm.removeActiveAdmin(admin)}
-        step("Home alias"){packageManager.setComponentEnabledSetting(home,PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP)}
+    private fun releaseDevice(){
+        leaving=true;temporarilyUnlock()
+        val issues=DeviceManagement.release(this)
         if(issues.isNotEmpty()){
-            Toast.makeText(this,"Release incomplete: "+issues.joinToString(),Toast.LENGTH_LONG).show(); SafeLog.add("Release incomplete"); return
+            leaving=false
+            Toast.makeText(this,"Release incomplete: "+issues.joinToString(),Toast.LENGTH_LONG).show()
+            SafeLog.add("Release incomplete");statusView?.text=permissionText();return
         }
         SafeLog.add("Device released")
         closeSettings()
-        runCatching { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching{startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
         finish()
     }
     companion object { @Volatile var current:MainActivity?=null; private set }
+}
+
+/** Cookie flush may perform I/O; coalesce it off the Android UI thread. */
+private object CookieFlush{
+    private val running=AtomicBoolean(false)
+    private val worker=Executors.newSingleThreadExecutor{r->Thread(r,"kiosk-cookie-flush").apply{isDaemon=true}}
+    fun request(){
+        if(!running.compareAndSet(false,true))return
+        worker.execute{try{CookieManager.getInstance().flush()}catch(_:Exception){}finally{running.set(false)}}
+    }
 }

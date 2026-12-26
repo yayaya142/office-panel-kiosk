@@ -8,7 +8,7 @@ Tap top-right 5 times quickly, enter PIN, press Release kiosk / Device Owner, co
 adb -s <serial> shell dumpsys device_policy
 adb -s <serial> shell dumpsys activity activities
 ~~~
-ClearDeviceOwnerApp API 26 deprecated (official testing-only; cleanup best effort); must demonstrate on disposable API 30 emulator. Verify original launcher; if chooser pick original. If release incomplete, retain app, retry or emergency variant. Saving settings after release restarts control service; owner provisioning is separate.
+ClearDeviceOwnerApp API 26 deprecated (official testing-only; cleanup best effort); must demonstrate on disposable API 30 emulator. In 0.2.0 the normal/emergency paths use the same cleanup helper and leave owner intact if an explicit cleanup step fails, enabling a retry. Verify original launcher; if chooser pick original. If release incomplete, retain app, retry or emergency variant. Saving settings after release restarts control service; owner provisioning is separate.
 
 ## Forgotten PIN / stuck managed tablet
 Don't clear app data blindly; policies could remain while PIN/token/URL erased. Unmanaged: remove Device Admin from Android settings, clear app data with approval if required; reconfigure (login and token lost).
@@ -24,11 +24,11 @@ Proposed signed emergency variant (not included in standard APK): possession of 
 ~~~bash
 # Export SDK/key/password settings as README first.
 RECOVERY=1 ./scripts/build-apk.sh
-adb -s <serial> install -r build/recovery/OfficePanelKiosk-0.1.0-recovery.apk
+adb -s <serial> install -r build/recovery/OfficePanelKiosk-0.2.0-recovery.apk
 adb -s <serial> shell am start -n com.officepanel.kiosk/.RecoveryActivity
 # Confirm Release in UI, verify policies and launcher.
 # Immediately replace with normal signed version (same or higher versionCode).
-adb -s <serial> install -r build/standalone/OfficePanelKiosk-0.1.0.apk
+adb -s <serial> install -r build/standalone/OfficePanelKiosk-0.2.0.apk
 ~~~
 Recovery variant proposed until explicitly tested; firmware may refuse update/launch while locked. Key+password must be protected. No recovery APK published by default.
 

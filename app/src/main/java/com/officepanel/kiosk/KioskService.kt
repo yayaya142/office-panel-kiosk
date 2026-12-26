@@ -6,24 +6,26 @@ import android.app.admin.DevicePolicyManager
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.*
 import android.view.Display
 import org.json.JSONObject
 import java.time.LocalDateTime
+import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 class KioskAdmin:DeviceAdminReceiver()
 class BootReceiver:BroadcastReceiver(){
     override fun onReceive(context:Context,intent:Intent){
-        if(intent.action !in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        if(intent.action !in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED))return
         val c=Config(context)
-        if(c.configured && c.enabled) {
-            runCatching { context.startForegroundService(Intent(context,KioskService::class.java)) }
+        if(c.configured && c.enabled){
+            runCatching{context.startForegroundService(Intent(context,KioskService::class.java))}
             val d=context.getSystemService(DevicePolicyManager::class.java)
-            if(d.isDeviceOwnerApp(context.packageName) && c.managed) runCatching {
+            if(d.isDeviceOwnerApp(context.packageName) && c.managed)runCatching{
                 context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
@@ -35,190 +37,301 @@ class KioskService:Service(),ApiActions {
     private lateinit var pm:PowerManager
     private lateinit var dpm:DevicePolicyManager
     private lateinit var policy:ScreenPolicy
-    private lateinit var cpu:PowerManager.WakeLock
-    private lateinit var wifi:WifiManager.WifiLock
+    private lateinit var connectivity:ConnectivityManager
+    private var cpu:PowerManager.WakeLock?=null
+    private var wifi:WifiManager.WifiLock?=null
+    private var wakePulse:PowerManager.WakeLock?=null
+    private var receiverRegistered=false
+    private var networkRegistered=false
     private val main=Handler(Looper.getMainLooper())
-    private var server:LocalServer?=null
-    private var port=0
-    private var started=SystemClock.elapsedRealtime()
-    private var lastPower=Long.MIN_VALUE/2
-    private var lastWake=0L
-    private var lastTouch=Long.MIN_VALUE/2
+    @Volatile private var server:LocalServer?=null
+    @Volatile private var port=0
+    private val serverBackoff=Backoff(2000,60_000)
+    private var nextServerAttempt=0L
+    private var nextLockAttempt=0L
+    private var started=0L
     private var lastActual=false
-    private var pendingDaily=false
     private var wakePendingUntil=0L
-    fun consumeWake():Boolean { val p=SystemClock.elapsedRealtime()<wakePendingUntil; wakePendingUntil=0; return p }
-    @Volatile private var listening=false
-    val isListening get()=listening
-    private val screenCommandLock=Any()
+    @Volatile private var active=false
+    private val gate=ControlGate()
+    private val testWorker=Executors.newSingleThreadExecutor()
+    private val version by lazy {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName,0).versionName ?: "unknown"
+    }
+    val isListening get()=server?.healthy==true && port==config.port
     val admin by lazy { ComponentName(this,KioskAdmin::class.java) }
     val owner get()=dpm.isDeviceOwnerApp(packageName)
     val locked get()=getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_LOCKED
-    val actualOn get()=pm.isInteractive && getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state==Display.STATE_ON
+    private val displayState get()=getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state ?: Display.STATE_UNKNOWN
+    val actualOn get()=pm.isInteractive && displayState==Display.STATE_ON
+    private val actualOff get()=!pm.isInteractive && displayState==Display.STATE_OFF
+    private fun displayName()=when(displayState){Display.STATE_ON->"on";Display.STATE_OFF->"off";Display.STATE_DOZE,Display.STATE_DOZE_SUSPEND->"doze";else->"other"}
+    fun consumeWake():Boolean {val pending=SystemClock.elapsedRealtime()<wakePendingUntil;wakePendingUntil=0;return pending}
+
     private val screenReceiver=object:BroadcastReceiver(){
         override fun onReceive(c:Context,i:Intent){
+            if(!active)return
             val now=SystemClock.elapsedRealtime()
-            when(i.action) {
-                Intent.ACTION_POWER_CONNECTED -> {
-                    lastPower=now
-                    if(!policy.desiredOn && actualOn && now-lastWake<5_000 && lastTouch<lastWake) {
-                        policy.command(false); policy.observed(true,now)
-                    }
-                }
-                Intent.ACTION_SCREEN_ON -> {
-                    lastWake=now
-                    policy.observed(true,now,now-lastPower>5_000)
-                    updateActivity(true)
-                }
-                Intent.ACTION_SCREEN_OFF -> { policy.observed(false,now); updateActivity(false) }
-            }
+            if(i.action==Intent.ACTION_POWER_CONNECTED)policy.powerConnected(now)
+            observeActual(now)
+        }
+    }
+    private val networkCallback=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:Network){
+            if(!active)return
+            // Only accelerate a failed dashboard; a healthy HA WebSocket handles reconnect itself.
+            MainActivity.current?.networkAvailable()
+            if(!isListening)nextServerAttempt=0L
+        }
+    }
+    private fun observeActual(now:Long){
+        val actual=actualOn
+        if(actual!=lastActual){
+            policy.observed(actual,now,userWake=actual)
+            lastActual=actual
+            if(actual)releaseWakePulse()
+            MainActivity.current?.applyScreenState(actual,policy.desiredOn)
         }
     }
     private val tick=object:Runnable{
-        override fun run() {
-            val now=SystemClock.elapsedRealtime()
-            val actual=actualOn
-            if(actual!=lastActual) {
-                if(actual) lastWake=now
-                policy.observed(actual,now,actual && now-lastPower>5_000)
-                lastActual=actual
-                updateActivity(actual)
-            }
-            if(policy.shouldSleep(now,actual)) {
-                if(!sleep()) { policy.command(false); policy.observed(true,now); SafeLog.add("Automatic screen-off failed") }
-            }
-            if(!actual && config.configured) {
-                val local=LocalDateTime.now()
-                if(local.toLocalTime()>=java.time.LocalTime.parse(config.refresh) && config.lastRefresh!=local.toLocalDate().toString()) {
-                    val a=MainActivity.current
-                    if(a!=null && !a.settingsOpen) { a.reloadDashboard(true); config.lastRefresh=local.toLocalDate().toString(); pendingDaily=false; SafeLog.add("Daily refresh requested") }
-                    else pendingDaily=true
+        override fun run(){
+            if(!active)return
+            try {
+                val now=SystemClock.elapsedRealtime()
+                observeActual(now)
+                val a=MainActivity.current
+                a?.expireWakeRequest()
+                a?.expireSettings()
+                if(config.enabled && config.configured){
+                    if(!isListening && now>=nextServerAttempt)ensureServer()
+                    if(now>=nextLockAttempt){ensureLocks();nextLockAttempt=now+30_000}
+                    if(!gate.commandActive && !gate.testActive && a?.maintenanceActive!=true && policy.shouldSleep(now,!actualOff)){
+                        policy.sleepAttempted(now)
+                        if(!sleep())SafeLog.add("Automatic screen-off failed; backing off")
+                    }
+                    if(actualOff && config.dailyEnabled && !gate.commandActive && !gate.testActive &&
+                        a!=null && !a.settingsOpen && a.dashboardLoaded && DailyRefresh.due(LocalDateTime.now(),config.refresh,config.lastRefresh)){
+                        // Mark the day only after a reload was accepted. Failure uses the normal retry path.
+                        if(a.reloadDashboard(true)){
+                            config.lastRefresh=LocalDateTime.now().toLocalDate().toString()
+                            SafeLog.add("Daily refresh requested")
+                        }
+                    }
                 }
-            }
-            main.postDelayed(this,1000)
+            } catch(_:Exception){SafeLog.add("Control watchdog recovered from an error")}
+            finally{if(active)main.postDelayed(this,if(lastActual)1000 else 2000)}
         }
     }
     override fun onCreate(){
         super.onCreate()
         SafeLog.initialize(this)
-        instance=this
-        config=Config(this); pm=getSystemService(PowerManager::class.java); dpm=getSystemService(DevicePolicyManager::class.java)
-        policy=ScreenPolicy(config.desired)
-        started=SystemClock.elapsedRealtime()
-        val nm=getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("receiver","Local screen control",NotificationManager.IMPORTANCE_LOW))
-        val pi=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification=Notification.Builder(this,"receiver").setSmallIcon(R.drawable.ic_kiosk).setContentTitle("Office Panel Kiosk").setContentText("Local screen control is running").setContentIntent(pi).setOngoing(true).build()
-        if(Build.VERSION.SDK_INT>=34) startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1,notification)
-        cpu=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OfficePanel:receiver").apply { setReferenceCounted(false); acquire() }
-        wifi=(applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"OfficePanel:network").apply { setReferenceCounted(false); acquire() }
-        val filter=IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_POWER_CONNECTED) }
-        if(Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,filter,Context.RECEIVER_EXPORTED) else registerReceiver(screenReceiver,filter)
-        lastActual=actualOn
-        policy.observed(lastActual,SystemClock.elapsedRealtime())
-        if(config.configured && config.enabled) restartServer()
+        config=Config(this);pm=getSystemService(PowerManager::class.java);dpm=getSystemService(DevicePolicyManager::class.java)
+        connectivity=getSystemService(ConnectivityManager::class.java)
+        policy=ScreenPolicy(config.desired);started=SystemClock.elapsedRealtime()
+        try {
+            val nm=getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel("receiver","Local screen control",NotificationManager.IMPORTANCE_LOW))
+            val pi=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val notification=Notification.Builder(this,"receiver").setSmallIcon(R.drawable.ic_kiosk)
+                .setContentTitle("Office Panel Kiosk").setContentText("Local screen control is running").setContentIntent(pi).setOngoing(true).build()
+            if(Build.VERSION.SDK_INT>=34)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,notification)
+        }catch(_:Exception){SafeLog.add("Foreground service could not start");stopSelf();return}
+        active=true;instance=this
+        if(!config.enabled || !config.configured){stopSelf();return}
+        ensureLocks()
+        val filter=IntentFilter().apply{addAction(Intent.ACTION_SCREEN_ON);addAction(Intent.ACTION_SCREEN_OFF);addAction(Intent.ACTION_POWER_CONNECTED)}
+        runCatching {
+            if(Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver,filter)
+            receiverRegistered=true
+        }.onFailure{SafeLog.add("Screen receiver unavailable; polling enabled")}
+        runCatching {connectivity.registerDefaultNetworkCallback(networkCallback,main);networkRegistered=true}
+            .onFailure{SafeLog.add("Network callback unavailable")}
+        lastActual=actualOn;policy.observed(lastActual,SystemClock.elapsedRealtime())
+        ensureServer()
+        MainActivity.current?.let{attach(it)}
         main.post(tick)
         SafeLog.add("Control service started")
     }
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int {
-        if(!config.enabled || !config.configured){ stopSelf(); return START_NOT_STICKY }
-        if(port!=config.port || server==null) restartServer()
-        if(i==null && owner && config.managed) runCatching { startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        if(!active || !config.enabled || !config.configured){stopSelf();return START_NOT_STICKY}
+        if(!isListening && SystemClock.elapsedRealtime()>=nextServerAttempt)ensureServer()
+        if(i==null && owner && config.managed)runCatching{startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
         return START_STICKY
     }
     override fun onBind(intent:Intent?)=null
     override fun onDestroy(){
+        active=false
+        if(instance===this)instance=null
         main.removeCallbacksAndMessages(null)
-        runCatching { unregisterReceiver(screenReceiver) }
-        server?.close(); listening=false
-        if(::wifi.isInitialized && wifi.isHeld) wifi.release()
-        if(::cpu.isInitialized && cpu.isHeld) cpu.release()
-        if(instance===this) instance=null
+        if(receiverRegistered)runCatching{unregisterReceiver(screenReceiver)}
+        if(networkRegistered)runCatching{connectivity.unregisterNetworkCallback(networkCallback)}
+        server?.close();server=null
+        testWorker.shutdownNow();gate.endTest()
+        releaseWakePulse()
+        runCatching{wifi?.let{if(it.isHeld)it.release()}};wifi=null
+        runCatching{cpu?.let{if(it.isHeld)it.release()}};cpu=null
         SafeLog.add("Control service stopped")
         super.onDestroy()
     }
-    fun restartServer():Boolean {
-        if(port==config.port && server!=null) return true
-        return try {
-            val new=LocalServer(config.port,ApiRouter({config.token},this),SafeLog::add)
-            server?.close(); server=new; port=config.port; listening=true
-            SafeLog.add("Local HTTP listener ready"); true
-        } catch(_:Exception){ SafeLog.add("HTTP port unavailable"); false }
-    }
-    fun touched() {
-        lastTouch=SystemClock.elapsedRealtime()
-        policy.touch(lastTouch,actualOn)
-    }
-    fun attach(a:MainActivity){
-        a.applyScreenState(actualOn,policy.desiredOn)
-        if(pendingDaily && !actualOn && !a.settingsOpen){ a.reloadDashboard(true); config.lastRefresh=LocalDateTime.now().toLocalDate().toString(); pendingDaily=false }
-    }
-    private fun updateActivity(on:Boolean){ MainActivity.current?.applyScreenState(on,policy.desiredOn) }
-    private fun sleep():Boolean=try {
-        if(!dpm.isAdminActive(admin)) false else { dpm.lockNow(); true }
-    } catch(_:Exception){ false }
     @Suppress("DEPRECATION")
-    private fun wake():Boolean=try {
-        val a=MainActivity.current
-        wakePendingUntil=SystemClock.elapsedRealtime()+5000
-        // Device owner can start an activity from background. Screen wake lock is a fallback
-        // for API 28–30; deprecated on newer releases, where activity setTurnScreenOn is preferred.
-        if(Build.VERSION.SDK_INT<=32) pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen").acquire(3500L)
-        a?.prepareWake()
-        startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("wake",true))
-        true
-    } catch(_:Exception){ false }
-    private fun <T> ui(block:()->T):T {
-        if(Looper.myLooper()==Looper.getMainLooper()) return block()
-        val f=FutureTask(block); main.post(f)
-        return try { f.get(4,TimeUnit.SECONDS) } catch(e:Exception){ f.cancel(false); throw e }
+    private fun ensureLocks(){
+        runCatching{
+            if(cpu?.isHeld!=true){
+                val lock=cpu ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OfficePanel:receiver").also{it.setReferenceCounted(false);cpu=it}
+                lock.acquire()
+            }
+        }.onFailure{SafeLog.add("CPU wake lock unavailable")}
+        runCatching{
+            if(wifi?.isHeld!=true){
+                val lock=wifi ?: (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager)
+                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"OfficePanel:network").also{it.setReferenceCounted(false);wifi=it}
+                lock.acquire()
+            }
+        }.onFailure{SafeLog.add("Wi-Fi lock unavailable")}
     }
-    private fun snapshot():JSONObject {
+    private fun createListener(p:Int)=LocalServer(p,ApiRouter({config.token},this),SafeLog::add,autostart=false)
+    private fun installListener(candidate:LocalServer,newPort:Int){
+        candidate.start()
+        val previous=server;server=candidate;port=newPort
+        previous?.close();serverBackoff.reset();nextServerAttempt=0
+        SafeLog.add("Local HTTP listener ready")
+    }
+    private fun ensureServer():Boolean{
+        if(isListening)return true
+        var candidate:LocalServer?=null
+        return try{val requested=config.port;candidate=createListener(requested);installListener(candidate,requested);true}
+        catch(_:Exception){candidate?.close();nextServerAttempt=SystemClock.elapsedRealtime()+serverBackoff.take();SafeLog.add("HTTP port unavailable; retry scheduled");false}
+    }
+    /** Called on main only. Bind candidate before changing any saved user setting. */
+    fun saveSettings(draft:SettingsDraft,pin:PinCredential?):String?{
+        if(!active)return "Control service is stopping. Try again."
+        val candidate=try{if(draft.port!=port || !isListening)createListener(draft.port)else null}
+        catch(_:Exception){return "Port unavailable. No settings were changed."}
+        return try {
+            if(!config.save(draft,pin)){candidate?.close();return "Could not save settings. Verify previous values and try again."}
+            candidate?.let{installListener(it,draft.port)}
+            null
+        }catch(_:Exception){candidate?.close(); "Could not apply settings. Check receiver status."}
+    }
+    fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
+    fun attach(a:MainActivity){a.applyScreenState(actualOn,policy.desiredOn)}
+    private fun releaseWakePulse(){runCatching{wakePulse?.let{if(it.isHeld)it.release()}};wakePulse=null}
+    private fun sleep():Boolean=try{
+        wakePendingUntil=0;releaseWakePulse()
+        MainActivity.current?.cancelWake()
+        if(!dpm.isAdminActive(admin))false else {dpm.lockNow();true}
+    }catch(_:Exception){false}
+    @Suppress("DEPRECATION")
+    private fun wake():Boolean=try{
+        wakePendingUntil=SystemClock.elapsedRealtime()+5000
+        releaseWakePulse()
+        if(Build.VERSION.SDK_INT<=32){
+            wakePulse=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,"OfficePanel:screen")
+                .apply{setReferenceCounted(false);acquire(3500L)}
+        }
+        MainActivity.current?.prepareWake()
+        startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        true
+    }catch(_:Exception){wakePendingUntil=0;releaseWakePulse();false}
+    private fun <T> ui(block:()->T):T{
+        check(active)
+        if(Looper.myLooper()==Looper.getMainLooper())return block()
+        val f=FutureTask{check(active);block()}
+        check(main.post(f))
+        return try{f.get(4,TimeUnit.SECONDS)}catch(e:Exception){f.cancel(false);throw e}
+    }
+    @Suppress("DEPRECATION")
+    private fun snapshot():JSONObject{
         val battery=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
         val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,100) ?: 100
         val charging=(battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED,0) ?: 0)!=0
+        val a=MainActivity.current
         return JSONObject().put("screen_on",actualOn).put("desired_on",config.desired)
-            .put("dashboard_loaded",MainActivity.current?.dashboardLoaded==true).put("battery_percent",if(level>=0 && scale>0) level*100/scale else JSONObject.NULL)
+            .put("dashboard_loaded",a?.dashboardLoaded==true)
+            .put("battery_percent",if(level>=0 && scale>0)(level*100/scale).coerceIn(0,100)else JSONObject.NULL)
             .put("charging",charging).put("device_owner",owner).put("lock_task_active",locked)
-            .put("version","0.1.0").put("uptime_seconds",(SystemClock.elapsedRealtime()-started)/1000)
-            .put("brightness",config.brightness).put("api_listening",listening)
+            .put("version",version).put("uptime_seconds",(SystemClock.elapsedRealtime()-started)/1000)
+            .put("brightness",config.brightness).put("api_listening",isListening)
             .put("battery_exempt",pm.isIgnoringBatteryOptimizations(packageName))
+            .put("display_state",displayName()).put("dashboard_state",a?.dashboardState ?: "unavailable")
+            .put("maintenance_remaining_seconds",a?.maintenanceRemaining ?: 0)
+            .put("manual_grace_seconds",policy.graceSeconds(SystemClock.elapsedRealtime()))
+            .put("screen_test_active",gate.testActive).put("cpu_lock_held",cpu?.isHeld==true)
+            .put("wifi_lock_held",wifi?.isHeld==true).put("network_available",connectivity.activeNetwork!=null)
+            .put("device_admin",dpm.isAdminActive(admin))
     }
-    override fun status()=ui { ApiReply(200,snapshot().toString()) }
-    override fun screen(on:Boolean):ApiReply=synchronized(screenCommandLock) {
-        val result=ui {
-            if(!on && !dpm.isAdminActive(admin)) return@ui "device_admin_required"
-            config.desired=on; policy.command(on)
-            updateActivity(actualOn)
-            if(actualOn==on) {
-                if(on && MainActivity.current?.isInForeground!=true) { if(!wake()) return@ui "wake_failed" }
-                if(on && MainActivity.current?.settingsOpen==true) MainActivity.current?.prepareWake()
-                return@ui ""
+    override fun status()=ui{ApiReply(200,snapshot().toString())}
+    private fun conflict(checkCommand:Boolean=false):String?=when{
+        !config.enabled->"control_disabled"
+        gate.testActive->"screen_test_active"
+        checkCommand && gate.commandActive->"screen_command_busy"
+        MainActivity.current?.maintenanceActive==true->"maintenance_active"
+        else->null
+    }
+    override fun screen(on:Boolean):ApiReply=screenInternal(on,false)
+    private fun confirmed(on:Boolean):Boolean=if(on)actualOn && MainActivity.current?.isInForeground==true &&
+        !getSystemService(KeyguardManager::class.java).isKeyguardLocked else actualOff
+    private fun screenInternal(on:Boolean,test:Boolean):ApiReply{
+        gate.beginCommand(test)?.let{return errorReply(409,it)}
+        try {
+            val result=ui{
+                if(!test)conflict()?.let{return@ui it}
+                if(!config.enabled)return@ui "control_disabled"
+                if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
+                if(!config.persistDesired(on))return@ui "persistence_failed"
+                observeActual(SystemClock.elapsedRealtime())
+                policy.command(on)
+                MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
+                if(confirmed(on))return@ui ""
+                if(on){if(wake())"" else "wake_failed"}
+                else {
+                    policy.sleepAttempted(SystemClock.elapsedRealtime())
+                    if(sleep())"" else "lock_failed"
+                }
             }
-            if(on) { if(wake()) "" else "wake_failed" } else { if(sleep()) "" else "lock_failed" }
-        }
-        if(result.isNotEmpty()) return@synchronized ui { ApiReply(409,snapshot().put("error",result).toString()) }
-        val until=SystemClock.elapsedRealtime()+3000
-        while(SystemClock.elapsedRealtime()<until && actualOn!=on) Thread.sleep(60)
-        if(on) while(SystemClock.elapsedRealtime()<until && MainActivity.current?.isInForeground!=true) Thread.sleep(60)
-        ui {
-            val achieved=actualOn==on && (!on || (MainActivity.current?.isInForeground==true && !getSystemService(KeyguardManager::class.java).isKeyguardLocked))
-            SafeLog.add(if(achieved) "Screen command completed" else "Screen command not confirmed")
-            val body=snapshot()
-            if(!achieved) body.put("error","screen_transition_not_confirmed")
-            ApiReply(if(achieved) 200 else 503,body.toString())
-        }
+            if(result.isNotEmpty())return ui{ApiReply(if(result=="persistence_failed")503 else 409,snapshot().put("error",result).toString())}
+            val until=SystemClock.elapsedRealtime()+3000
+            while(active && SystemClock.elapsedRealtime()<until && !confirmed(on))Thread.sleep(60)
+            return ui {
+                observeActual(SystemClock.elapsedRealtime())
+                val achieved=confirmed(on)
+                SafeLog.add(if(achieved)"Screen command completed" else "Screen command not confirmed")
+                val body=snapshot()
+                if(!achieved)body.put("error","screen_transition_not_confirmed")
+                ApiReply(if(achieved)200 else 503,body.toString())
+            }
+        }finally{gate.endCommand()}
     }
-    override fun reload():ApiReply=ui {
+    /** Device-local test, not tied to the Activity worker or a dialog lifetime. */
+    fun testScreen():Boolean{
+        if(!active || !gate.beginTest())return false
+        try{
+            testWorker.execute{
+                var off=0;var on=0
+                try{
+                    off=runCatching{screenInternal(false,true).code}.getOrDefault(0)
+                    if(off==200)Thread.sleep(5000)
+                    if(active)on=runCatching{screenInternal(true,true).code}.getOrDefault(0)
+                }catch(_:InterruptedException){Thread.currentThread().interrupt()}
+                finally{gate.endTest();SafeLog.add("Screen test: off=$off, on=$on")}
+            }
+            return true
+        }catch(_:Exception){gate.endTest();return false}
+    }
+    override fun reload():ApiReply=ui{
+        conflict(true)?.let{return@ui errorReply(409,it)}
         val a=MainActivity.current ?: return@ui errorReply(503,"dashboard_unavailable")
-        if(a.settingsOpen) return@ui errorReply(409,"settings_open")
-        a.reloadDashboard(!actualOn); SafeLog.add("Dashboard reload requested")
+        if(a.settingsOpen)return@ui errorReply(409,"settings_open")
+        if(!a.reloadDashboard(!actualOn))return@ui errorReply(409,"reload_in_progress")
+        SafeLog.add("Dashboard reload requested")
         ApiReply(202,JSONObject().put("accepted",true).toString())
     }
-    override fun brightness(level:Int):ApiReply=ui {
-        config.brightness=level; MainActivity.current?.applyBrightness()
+    override fun brightness(level:Int):ApiReply=ui{
+        conflict(true)?.let{return@ui errorReply(409,it)}
+        config.brightness=level;MainActivity.current?.applyBrightness()
         ApiReply(200,JSONObject().put("brightness",level).toString())
     }
-    companion object { @Volatile var instance:KioskService?=null; private set }
+    companion object{@Volatile var instance:KioskService?=null;private set}
 }

@@ -3,6 +3,11 @@ import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
+import java.time.LocalDateTime
+import java.net.ServerSocket
+import java.net.BindException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private var count=0
 private fun checkCase(name:String, block:()->Unit){block();count++;println("PASS $name")}
@@ -25,17 +30,144 @@ fun main(){
     checkCase("all routes and methods"){check(req("GET",status)==200);check(req("POST",on)==200);check(req("POST","/api/v1/screen/off")==200);check(req("POST","/api/v1/reload")==202);check(req("GET",on)==405);check(req("POST",status)==405);check(req("GET","/not-found")==404)}
     checkCase("brightness limits / malformed exact schema"){for(x in listOf(0,1,50,100))check(req("POST",brightness,json,"""{"level":$x}""")==200);for(x in listOf("-1","101","1.0","true","null","01","\"50\""))check(req("POST",brightness,json,"""{"level":$x}""")==400);for(b in listOf("","{}","{","{\"level\":5,\"extra\":1}","{\"level\":1,\"level\":2}"))check(req("POST",brightness,json,b)==400);check(req("POST",brightness,auth,"{\"level\":1}")==415);check(req("POST",on,auth,"{}")==400)}
     checkCase("strict HTTP framing"){fun parse(s:String)=HttpCodec.read(ByteArrayInputStream(s.toByteArray()))
-        check(parse("GET $status HTTP/1.1\r\nAuthorization: Bearer $token\r\n\r\n").headers["authorization"]=="Bearer $token"); for(s in listOf("Authorization: a\r\nAuthorization: b","Content-Length: -1","Transfer-Encoding: chunked","Content-Length: 2000","Expect: 100-continue"))check(runCatching { parse("POST $on HTTP/1.1\r\n$s\r\n\r\n") }.exceptionOrNull() is HttpProblem)}
+        check(parse("GET $status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n\r\n").headers["authorization"]=="Bearer $token"); for(s in listOf("Authorization: a\r\nAuthorization: b","Content-Length: -1","Transfer-Encoding: chunked","Content-Length: 2000","Expect: 100-continue"))check(runCatching { parse("POST $on HTTP/1.1\r\nHost: localhost\r\n$s\r\n\r\n") }.exceptionOrNull() is HttpProblem)}
     checkCase("origin allowlist"){val o=Origin.parse("http://example.local:8123/dashboard")!!;check(o.allows("http://example.local:8123/auth"));for(u in listOf("https://example.local:8123/","http://example.local.evil:8123/","http://example.local:80/","file:///x","http://example.local:8123@evil/","javascript:alert(1)"))check(!o.allows(u))}
     checkCase("screen policy charging wake 15 seconds"){val p=ScreenPolicy(false);p.observed(true,1000,false);check(!p.shouldSleep(15999,true));check(p.shouldSleep(16000,true));p.observed(false,17000);check(p.deadline==null)}
     checkCase("screen policy manual wake and touch 2 minutes"){val p=ScreenPolicy(false);p.observed(true,0,true);check(!p.shouldSleep(119999,true));p.touch(90000,true);check(!p.shouldSleep(209999,true));check(p.shouldSleep(210000,true));p.command(true);check(!p.shouldSleep(Long.MAX_VALUE,true))}
     checkCase("screen policy 50 simulated cycles"){val p=ScreenPolicy(true);repeat(50){p.command(false);p.observed(false,it.toLong());check(!p.desiredOn);p.command(true);p.observed(true,it.toLong());check(p.desiredOn && p.deadline==null)}}
     checkCase("public addresses rejected"){check(!Lan.allowed(InetAddress.getByName("8.8.8.8")));check(!Lan.allowed(InetAddress.getByName("2001:4860:4860::8888")));check(Lan.allowed(InetAddress.getLoopbackAddress()))}
-    checkCase("live loopback socket API"){ val server=LocalServer(0,router){}; server.close() // separate fixed ephemeral port avoided by choosing OS assigned port below
-        val p=java.net.ServerSocket(0).use { it.localPort }
-        LocalServer(p,router){}.use{
-            Socket("127.0.0.1",p).use { s->s.soTimeout=3000;s.getOutputStream().write("GET $status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n\r\n".toByteArray());check(s.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 200")) }
-            Socket("127.0.0.1",p).use { s->s.soTimeout=3000;s.getOutputStream().write("POST $on HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n".toByteArray());check(s.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 401")) }
+    checkCase("duplicate wake broadcasts do not extend grace"){
+        val p=ScreenPolicy(false);p.observed(true,1000,true);p.observed(true,2000,true)
+        check(p.deadline==121000L);p.touch(5000,true);p.observed(true,6000,false);check(p.deadline==125000L)
+    }
+    checkCase("charger race and real touch precedence"){
+        val first=ScreenPolicy(false);first.powerConnected(1000);first.observed(true,1500,true);check(first.deadline==16500L)
+        val second=ScreenPolicy(false);second.observed(true,1000,true);second.powerConnected(2000);check(second.deadline==16000L)
+        val touched=ScreenPolicy(false);touched.observed(true,1000,true);touched.touch(1500,true);touched.powerConnected(2000);check(touched.deadline==121500L)
+    }
+    checkCase("failed physical off retries with bounded backoff"){
+        val p=ScreenPolicy(false);p.observed(true,0,false);check(p.shouldSleep(15000,true))
+        p.sleepAttempted(15000);check(!p.shouldSleep(16000,true));check(p.shouldSleep(25000,true))
+        p.sleepAttempted(25000);check(p.deadline==45000L);p.sleepAttempted(45000);check(p.deadline==85000L)
+        p.sleepAttempted(85000);check(p.deadline==145000L);p.sleepAttempted(145000);check(p.deadline==205000L)
+        p.touch(150000,true);check(p.deadline==270000L);p.command(true);check(!p.shouldSleep(Long.MAX_VALUE,true))
+    }
+    checkCase("maintenance lease expires, extends, and closes"){
+        val lease=MaintenanceLease(300000);check(!lease.active(0));lease.begin(1000);check(lease.remaining(1000)==300L)
+        lease.touch(299000);check(lease.active(301000));check(!lease.active(599000));lease.touch(600000);check(!lease.active(600000))
+        lease.begin(700000);lease.end();check(!lease.active(700001))
+    }
+    checkCase("daily refresh schedule tolerates invalid config and once-per-day"){
+        val now=LocalDateTime.parse("2026-12-26T04:29:59");check(!DailyRefresh.due(now,"04:30",""))
+        check(DailyRefresh.due(now.plusSeconds(1),"04:30",""));check(!DailyRefresh.due(now.plusHours(1),"04:30","2026-12-26"))
+        check(DailyRefresh.due(now.plusDays(1).plusHours(1),"04:30","2026-12-26"));check(!DailyRefresh.due(now,"invalid",""));check(!DailyRefresh.due(now.plusHours(1),"04:30","2026-12-27"))
+    }
+    checkCase("screen command and local test mutually exclude across threads"){
+        val gate=ControlGate()
+        check(gate.beginCommand(false)==null);check(gate.beginCommand(false)=="screen_command_busy");check(!gate.beginTest())
+        gate.endCommand();check(gate.beginTest());check(gate.beginCommand(false)=="screen_test_active")
+        check(gate.beginCommand(true)==null);check(gate.beginCommand(true)=="screen_command_busy")
+        gate.endCommand();gate.endTest();check(gate.beginCommand(true)=="screen_test_inactive")
+        check(gate.beginCommand(false)==null);gate.endCommand()
+        val pool=Executors.newFixedThreadPool(4)
+        val active=AtomicInteger();val max=AtomicInteger()
+        try{
+            val jobs=(1..100).map{pool.submit{
+                if(gate.beginCommand(false)==null){val n=active.incrementAndGet();max.accumulateAndGet(n,::maxOf);Thread.sleep(1);active.decrementAndGet();gate.endCommand()}
+            }}
+            jobs.forEach{it.get(10,TimeUnit.SECONDS)};check(max.get()==1)
+        }finally{pool.shutdownNow()}
+    }
+    checkCase("dashboard stale finish rejected after error; retry bounded"){
+        val r=DashboardRecovery();val first=r.begin();check(!r.canFinish("http://example.local/"))
+        r.started("http://example.local/");check(r.canFinish("http://example.local/"));check(r.fail()==2000L)
+        check(!r.current(first) && !r.canFinish("http://example.local/"));check(r.fail()==null)
+        for(delay in listOf(4000L,8000L,16000L,32000L,60000L,60000L)){r.begin();check(r.fail()==delay)}
+        r.begin();r.started("http://example.local/login");check(!r.canFinish("http://example.local/"));r.ready();r.begin();check(r.fail()==2000L)
+    }
+    checkCase("validated settings draft and origin corner cases"){
+        val valid=SettingsDraft("http://example.local:8123/dashboard?kiosk",2324,"04:30",70,true)
+        check(SettingsValidation.valid(valid));check(!SettingsValidation.valid(valid.copy(port=1)));check(!SettingsValidation.valid(valid.copy(refresh="24:00")))
+        check(!SettingsValidation.valid(valid.copy(brightness=101)));check(!SettingsValidation.valid(valid.copy(url="http://example.local:")))
+        for(x in listOf("","abc","123","1234567890123","12 34"))check(!SettingsValidation.pinOk(x))
+        check(SettingsValidation.pinOk("0123"));check(Origin.parse("http://[::1]:8123/")!=null)
+    }
+    checkCase("strict host, controls and UTF-8; JSON whitespace"){
+        fun parse(s:ByteArray)=HttpCodec.read(ByteArrayInputStream(s))
+        for(raw in listOf("GET $status HTTP/1.1\r\n\r\n","GET $status HTTP/1.1\r\nHost: x\r\nAuthorization: \u0001Bearer x\r\n\r\n","GET $status HTTP/1.1\r\nHost: x\r\nX: a\u007f\r\n\r\n")){
+            check(runCatching{parse(raw.toByteArray())}.exceptionOrNull() is HttpProblem)
+        }
+        val bad="POST $brightness HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\n".toByteArray()+byteArrayOf(0xff.toByte())
+        check((runCatching{parse(bad)}.exceptionOrNull() as HttpProblem).reason=="invalid_utf8")
+        check(req("POST",brightness,json,"\u000c{\"level\":1}") == 400)
+        check(req("POST",brightness,json," \t{\"level\":1}\r\n") == 200)
+    }
+    checkCase("token rotation immediately rejects old token"){
+        var current=token;val rotated=ApiRouter({current},a)
+        check(rotated.route(ApiRequest("GET",status,auth,"")).code==200)
+        current=Secrets.random()
+        check(rotated.route(ApiRequest("GET",status,auth,"")).code==401)
+        check(rotated.route(ApiRequest("GET",status,mapOf("authorization" to "Bearer $current"),"")).code==200)
+    }
+    fun exchange(port:Int,raw:String):String=Socket("127.0.0.1",port).use{s->
+        s.soTimeout=3000;s.getOutputStream().write(raw.toByteArray());s.getInputStream().bufferedReader().readText()
+    }
+    val good="GET $status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n\r\n"
+    checkCase("live loopback socket API"){
+        LocalServer(0,router,{}).use{server->
+            check(server.healthy)
+            check(exchange(server.boundPort,good).startsWith("HTTP/1.1 200"))
+            check(exchange(server.boundPort,"POST $on HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").startsWith("HTTP/1.1 401"))
+            check(exchange(server.boundPort,"GET $status HTTP/1.1\r\n\r\n").startsWith("HTTP/1.1 400"))
+            check(exchange(server.boundPort,good).startsWith("HTTP/1.1 200"))
+        }
+    }
+    checkCase("transactional TCP bind, listener replacement and failed bind cleanup"){
+        LocalServer(0,router,{}).use{old->
+            val oldPort=old.boundPort
+            repeat(10){check(runCatching{LocalServer(oldPort,router,{})}.isFailure)}
+            check(exchange(oldPort,good).startsWith("HTTP/1.1 200"))
+            LocalServer(0,router,{},autostart=false).use{candidate->
+                check(!candidate.healthy);candidate.start();check(candidate.healthy)
+                check(exchange(candidate.boundPort,good).startsWith("HTTP/1.1 200"))
+                old.close();check(!old.healthy)
+                check(exchange(candidate.boundPort,good).startsWith("HTTP/1.1 200"))
+            }
+        }
+    }
+    checkCase("concurrent TCP requests complete, close releases listener"){
+        val srv=LocalServer(0,router,{})
+        val port=srv.boundPort
+        val workers=Executors.newFixedThreadPool(3)
+        try{
+            val jobs=(1..30).map{workers.submit<Boolean>{exchange(port,good).startsWith("HTTP/1.1 200")}}
+            check(jobs.all{it.get(10,TimeUnit.SECONDS)})
+        }finally{workers.shutdownNow();srv.close()}
+        check(!srv.healthy);check(srv.awaitStopped(2000))
+        // The OS/proxy can release a port asynchronously after the last accepted socket closes.
+        // Mirror production bounded bind retry; never accept a permanently leaked listener.
+        var restarted:LocalServer?=null
+        repeat(20){
+            if(restarted==null){
+                try{restarted=LocalServer(port,router,{})}
+                catch(_:BindException){Thread.sleep(100)}
+            }
+        }
+        checkNotNull(restarted).use{check(exchange(port,good).startsWith("HTTP/1.1 200"))}
+    }
+    checkCase("bounded socket overload returns busy and listener recovers"){
+        LocalServer(0,router,{}).use{srv->
+            val held=mutableListOf<Socket>()
+            try{
+                repeat(11){held.add(Socket("127.0.0.1",srv.boundPort));Thread.sleep(30)}
+                Socket("127.0.0.1",srv.boundPort).use{s->
+                    s.soTimeout=3000;s.getOutputStream().write(good.toByteArray())
+                    check(s.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 503"))
+                }
+            }finally{held.forEach{runCatching{it.close()}}}
+            var ok=false
+            repeat(20){if(!ok){Thread.sleep(100);ok=runCatching{exchange(srv.boundPort,good).startsWith("HTTP/1.1 200")}.getOrDefault(false)}}
+            check(ok && srv.healthy)
         }
     }
     println("$count test groups passed")

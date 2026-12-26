@@ -1,19 +1,19 @@
-# Testing record — 2026-12-26
+# Testing record — v0.2.0 — 2026-12-26
 
 ## Status: validation candidate, NOT acceptance complete
-No connection to physical Samsung SM-T290; no HA modifications, real dashboard access, app installation, account removal or reset. Only disposable cloud emulator attempt and host tests.
+No connection to physical Samsung SM-T290; no HA modifications, real dashboard access, app installation, account removal or reset. Host tests for v0.2.0 and prior disposable cloud emulator attempt for v0.1.0.
 
 ### Results observed
 | Check | Environment | Result |
 |---|---|---|
-| Kotlin compilation, aapt2 link, D8, zipalign | Android SDK 36, Kotlin 2.1.20, cloud Linux Java 21 runtime | PASS; normal signed APK built |
-| APK signature / manifest inspection | apksigner verify --min-sdk-version 28; aapt2 dump badging | PASS, v3 signature, 1 signer, application ID com.officepanel.kiosk, min 28 target 36 |
+| Kotlin compilation, aapt2 link, D8, zipalign | Android SDK 36, Kotlin 2.1.20, cloud Linux Java 21 runtime | PASS; normal signed APK built (versionCode 2) |
+| APK signature / manifest inspection | apksigner verify --min-sdk-version 28; aapt2 dump badging | PASS, v3 signature, same certificate as 0.1.0, application ID com.officepanel.kiosk, min 28 target 36 |
 | Emergency variant compile/sign | same SDK/keystore | PASS compile/sign; actual release behavior NOT validated |
-| JVM automated groups | Kotlin/JVM, cloud Linux | PASS 11/11 groups |
-| HTTP loopback socket | JVM host, actual TCP request | PASS HTTP 200 with token and 401 missing token |
+| JVM automated groups | Kotlin/JVM, cloud Linux | PASS 24/24 groups, five consecutive runs |
+| HTTP loopback socket | JVM host, actual TCP request | PASS HTTP 200, 401, 400; 30 concurrent-request host exercises, listener bind/close recovery, bounded overload and recovery |
 | 50 simulated state cycles, charger 15s, manual wake/touch 120s | pure ScreenPolicy, virtual monotonic time | PASS; not physical cycles |
 | Unauthorized/invalid body/method/framing/origin/public peers | pure router/codec and loopback | PASS |
-| API30 emulator 1280x800 | Official Google APIs x86_64 image Android 11; emulator launched with requested dimensions and forced TCG after no /dev/kvm, but no confirmed sys.boot_completed after >10 minutes | BLOCKED; app installation/runtime tests not started |
+| API30 emulator 1280x800 | v0.1.0 official API 30 image attempted with forced TCG, boot not confirmed; v0.2.0 environment still lacks /dev/kvm, so no new Android runtime test | BLOCKED; app installation/runtime tests not started |
 | Real tablet boot/login persistence, keyguard, lock task, visibilitychange, charger handling, HA/Wi-Fi reconnect | Samsung | NOT TESTED |
 | 50 physical cycles & <=3s wake | Android device | NOT TESTED |
 | Forced Doze local network and 8h off battery/charger | Android device | NOT TESTED |
@@ -21,14 +21,14 @@ No connection to physical Samsung SM-T290; no HA modifications, real dashboard a
 | 24h memory/crash | physical tablet | NOT TESTED |
 | Gradle IDE build | standard project provided; standalone compiler used | NOT RUN |
 
-Cloud environment has no hardware virtualization /dev/kvm. Modern emulator refuses -accel off unless ANDROID_I_WANT_MY_TCG=yes; software TCG boot attempted, emulator configured 1280x800 but no successful boot/app runtime proof during task. Must use a functioning hardware-accelerated API30 emulator for next validation. Do not equate host/JVM state simulations to physical checks.
+Cloud environment has no hardware virtualization /dev/kvm. Modern emulator refuses -accel off unless ANDROID_I_WANT_MY_TCG=yes; software TCG boot attempted on v0.1.0, emulator configured 1280x800 but no successful boot/app runtime proof. No /dev/kvm in this pass either. Must use a functioning hardware-accelerated API30 emulator for next validation. Do not equate host/JVM state simulations to physical checks.
 
 ## Reproduce automatic tests
 Set KOTLIN_HOME to official Kotlin compiler 2.1.20 and run:
 ~~~bash
 ./scripts/test-core.sh
 ~~~
-11 groups include token randomness/digest, PIN hashing, missing/malformed/wrong auth, exact methods and routes, brightness bounds/schema, strict HTTP framing, same-origin navigation logic, simulated charging & manual grace, 50 simulated desired transitions, public peers denied, and HTTP loopback. Test requires JDK runtime and no Android hardware.
+Regression groups cover token randomness/digest/rotation, PIN hashing, invalid auth, routes/methods/JSON/framing/UTF-8, settings validation, origin, charger-event order and touch, backoff, 50 simulated desired transitions, timed maintenance, command gate overlap, daily refresh and dashboard state, public peers, real TCP listener bind/replace/close and concurrent requests. Test requires JDK runtime and no Android hardware. A transient host listener rebind failure was observed during development; teardown now has a bounded await and the test verifies rebind with a bounded retry. Five consecutive final runs passed.
 See test-results/core-tests.txt and test-results/apk-verification.txt in source tree.
 
 ## Disposable API30 emulator smoke (next gate)
@@ -36,11 +36,11 @@ Create 1280x800 landscape Google APIs x86_64 image with hardware acceleration; c
 ~~~bash
 adb devices
 adb -s emulator-5554 shell getprop sys.boot_completed
-APK=build/standalone/OfficePanelKiosk-0.1.0.apk SERIAL=emulator-5554 ./scripts/emulator-smoke.sh
+APK=build/standalone/OfficePanelKiosk-0.2.0.apk SERIAL=emulator-5554 ./scripts/emulator-smoke.sh
 ~~~
 Script refuses non-emulator/API other than 30; sets owner on emulator, seeds dummy preferences via root for testing, starts a local HTML fixture logging native visibilitychange, tests HTTP error codes, tries PIN-protected UI lock activation and release, on/off and forced idle, and logs status. Tests via adb forward exercise receiver TCP; emulator console redirection attempted separately; neither proves real Wi-Fi/Doze. Fixture does not access HA. UI automation may need manual intervention if slow/emulator layout differs; validate release explicitly. No physical device actions from this script.
 
-Manually verify first settings setup and PIN wrong/correct; slow/fast taps pass through except settings trigger, no external navigation (including redirect), SSL rejected, keyboard login, drag/longpress, no zoom/native selection. Verify allowed sample page actual visibilitychange hidden/visible using fixture event log. Check actual screen with dumpsys power and status. Configure Device Owner and confirm actual LOCKED state, HOME/back/recent/notification swipe cannot escape. Release via settings, confirm owner absent, lock task NONE, normal Home; separately build and exercise emergency recovery variant with signed same-key update. Test reboot and upgrade retaining fixture localStorage.
+Manually verify first settings setup and PIN wrong/correct; slow/fast taps pass through except settings trigger, no external navigation (including redirect), SSL rejected, keyboard login, drag/longpress, no zoom/native selection. Verify allowed sample page actual visibilitychange hidden/visible using fixture event log. Check actual screen with dumpsys power and status. Configure Device Owner and confirm actual LOCKED state, HOME/back/recent/notification swipe cannot escape. Release via settings, confirm owner absent, lock task NONE, normal Home; separately build and exercise emergency recovery variant with signed same-key update. Test reboot and 0.1.0 -> 0.2.0 signed upgrade retaining fixture localStorage, PIN/token/settings. Verify new maintenance conflict, close-on-idle, ports occupied/rollback, token hidden, screen test active, retry button, and API29+ renderer unresponsive recovery. Confirm no real token in safe log.
 
 ## Real tablet acceptance (only after explicit approval and emulator release proof)
 1. Install non-owner first. Verify charging/physical wake and direct LAN API; grant battery exclusion and Samsung Never sleeping. Confirm device admin and owner prerequisites; do not remove accounts or reset without explicit separate authorization.
@@ -62,6 +62,6 @@ Repeat under other power source. Forced idle via authorized ADB in addition, nev
 ## Known limitations that must be resolved/accepted
 - OEM background restrictions/Doze, user power wake cause heuristic, clearDeviceOwnerApp, real page visibilitychange, automated recovery after crash, daily refresh and HA session not verified on Android runtime.
 - Target SDK 36 selected rather than newer untested behaviors; test new Android devices before claiming compatibility.
-- No generic SPA health heuristic beyond main document timeout/error; avoids reloading HA after short websocket loss. Manual reload available.
+- Renderer unresponsive callback on API29+ but no generic SPA health heuristic beyond renderer/main document timeout/error; avoids reloading HA after short websocket loss. Manual reload available.
 - PIN cooldown uses system clock; intended for dedicated physically controlled device, not adversarial rooted environment.
 - HTTP plaintext; no off-link routing or public exposure. ADB rescue requires authorized host and signing files; factory reset last resort.

@@ -9,16 +9,17 @@ cd "$(dirname "$0")/.."
 : "${KIOSK_KEY_PASSWORD_FILE:?Set KIOSK_KEY_PASSWORD_FILE to external password file}"
 BT="${ANDROID_BUILD_TOOLS:-$ANDROID_SDK_ROOT/build-tools/36.0.0}"
 PL="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+source version.properties
 OUT="$PWD/build/standalone"
 MANIFEST=app/src/main/AndroidManifest.xml
 EXTRA=()
-NAME=OfficePanelKiosk-0.1.0.apk
+NAME="OfficePanelKiosk-${versionName}.apk"
 if [[ "${RECOVERY:-0}" == 1 ]]; then
-    OUT="$PWD/build/recovery"; NAME=OfficePanelKiosk-0.1.0-recovery.apk
+    OUT="$PWD/build/recovery"; NAME="OfficePanelKiosk-${versionName}-recovery.apk"
     EXTRA=(recovery/RecoveryActivity.kt)
 fi
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
-sed 's|<manifest |<manifest package="com.officepanel.kiosk" android:versionCode="1" android:versionName="0.1.0" |' "$MANIFEST" > "$OUT/AndroidManifest.xml"
+sed "s|<manifest |<manifest package=\"com.officepanel.kiosk\" android:versionCode=\"$versionCode\" android:versionName=\"$versionName\" |" "$MANIFEST" > "$OUT/AndroidManifest.xml"
 MANIFEST="$OUT/AndroidManifest.xml"
 if [[ "${RECOVERY:-0}" == 1 ]]; then
     sed -i 's|</application>|<activity android:name=".RecoveryActivity" android:exported="true"/></application>|' "$MANIFEST"
