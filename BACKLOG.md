@@ -1,9 +1,11 @@
 # Office Panel Kiosk — Backlog
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 Current physical trial: user installed 0.5.0 and reported initial Home Assistant dashboard login working, but exit did not work. 0.8.0 (build 20) adds HA Enter/adaptive controls and boot restore, building on older-Android wake fallback and display keep-awake to continuous MQTT while paused, remote exit, adaptive brightness and Android 13+ wake attempt, building on attachment-based log sharing and expanded diagnostics, building on same-tab save and MQTT test on top of photo-only setup to the redesigned settings, optional PIN and dashboard care; physical acceptance remains open. Wireless install not yet confirmed.
 
 ## P0 — Usability and reliable device control
+
+- [ ] **OPK-017 (0.9.0): Optional lock-screen display.** Panel and built-in local slideshow above secure Android keyguard; settings require Android unlock. Verify with PIN on both tablets: HA ON/OFF, mode switches, Exit/Enter, settings auth cancellation, restart (first manual unlock), external photo app deferral, and persistence of selected photos/session. No physical test yet. Visible dashboard remains interactive; no claim that local-only access alone guarantees security.
 
 ### 0.8.0 — implemented; physical acceptance pending
 
@@ -22,7 +24,7 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 
 - [ ] **OPK-002: Complete wireless APK update acceptance.**
   - User reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
-  - Publish exact signed asset `OfficePanelKiosk-0.8.0.apk` under stable tag `v0.8.0` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
+  - Publish exact signed asset `OfficePanelKiosk-0.9.0.apk` under stable tag `v0.9.0` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
   - Test older 0.5.x -> 0.6.0 stable release over Wi-Fi without cable/uninstall. 0.5.2 is available for in-place cable installation if the older updater is not ready. Verify versionCode, same signer, settings, MQTT ID and retained HA session. Capture actionable status on no release, permission denied, invalid asset, network/digest/installer failure.
 
 ## P1 — HA session and dashboard behavior

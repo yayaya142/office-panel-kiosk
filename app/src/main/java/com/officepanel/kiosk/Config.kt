@@ -60,6 +60,8 @@ class Config(context:Context) {
     val hasMqttCredentials get()=p.getString("mqtt_secret",null)!=null
     fun mqttCredentials():MqttCredentials=MqttVault.open(p.getString("mqtt_secret",null) ?: error("credentials_missing"))
     val deviceName get()=p.getString("device_name","Office Panel")!!
+    val showOverLock get()=p.getBoolean("show_over_lock",false)
+    val localPhotos get()=p.getString("local_photos","")!!.lineSequence().filter{it.startsWith("content://")}.take(200).toList()
     val photoPackage get()=p.getString("photo_package","")!!
     val desiredMode get()=DisplayMode.parse(p.getString("desired_mode","Panel")!!) ?: DisplayMode.PANEL
     fun persistMode(mode:DisplayMode):Boolean=synchronized(lock){
@@ -102,7 +104,7 @@ class Config(context:Context) {
         require(SettingsValidation.valid(draft) && (!draft.pinEnabled || hasPin || pin!=null))
         require(!draft.mqtt.enabled || hasMqttCredentials || encryptedMqtt!=null)
         val keys=mutableListOf("url","port","refresh","brightness","daily_enabled","enabled","http_enabled",
-            "mqtt_enabled","mqtt_host","mqtt_port","mqtt_tls","mqtt_nsd_name","device_name","photo_package","pin_disabled","pixel_shift","dashboard_watchdog","auto_brightness","pin_salt","pin_hash","pin_attempts","pin_until","desired_mode")
+            "mqtt_enabled","mqtt_host","mqtt_port","mqtt_tls","mqtt_nsd_name","device_name","photo_package","pin_disabled","pixel_shift","dashboard_watchdog","auto_brightness","show_over_lock","local_photos","pin_salt","pin_hash","pin_attempts","pin_until","desired_mode")
         if(!hasMqttId && draft.recoveryId.isNotEmpty())keys.add("mqtt_id")
         if(encryptedMqtt!=null)keys.add("mqtt_secret")
         val previous=p.all.filterKeys{it in keys}
@@ -113,7 +115,7 @@ class Config(context:Context) {
             .putString("mqtt_host",draft.mqtt.host).putInt("mqtt_port",draft.mqtt.port).putBoolean("mqtt_tls",draft.mqtt.tls)
             .putString("mqtt_nsd_name",draft.mqtt.serviceName).putString("device_name",draft.deviceName).putString("photo_package",draft.photoPackage)
             .putString("desired_mode",SettingsValidation.preferredMode(desiredMode,draft.url,draft.photoPackage).wire)
-            .putBoolean("pin_disabled",!draft.pinEnabled).putBoolean("pixel_shift",draft.pixelShift).putBoolean("dashboard_watchdog",draft.dashboardWatchdog).putBoolean("auto_brightness",draft.autoBrightness)
+            .putBoolean("pin_disabled",!draft.pinEnabled).putBoolean("pixel_shift",draft.pixelShift).putBoolean("dashboard_watchdog",draft.dashboardWatchdog).putBoolean("auto_brightness",draft.autoBrightness).putBoolean("show_over_lock",draft.showOverLock).putString("local_photos",draft.localPhotos.joinToString("\n"))
         if(!hasMqttId && draft.recoveryId.isNotEmpty())edit.putString("mqtt_id",draft.recoveryId)
         if(encryptedMqtt!=null)edit.putString("mqtt_secret",encryptedMqtt)
         if(!draft.pinEnabled)edit.remove("pin_salt").remove("pin_hash").remove("pin_attempts").remove("pin_until")

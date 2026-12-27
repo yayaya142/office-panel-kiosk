@@ -408,5 +408,23 @@ fun main(){
         for(locked in listOf(false,true))for(secure in listOf(false,true))for(synced in listOf(false,true))for(busy in listOf(false,true))
             check(shouldDismissBootKeyguard(active,on,actual,locked,secure,synced,busy)==(active && on && actual && locked && !secure && synced && !busy))
     }
+    checkCase("lock-screen display only for opted-in active configured own surfaces, never maintenance or managed"){
+        for(enabled in listOf(false,true)) for(active in listOf(false,true)) for(configured in listOf(false,true))
+        for(managed in listOf(false,true)) for(mode in DisplayMode.entries) for(photo in listOf("",LOCAL_PHOTOS,"org.external.photos"))
+        for(maintenance in listOf(false,true)){
+            val allowed=allowLockedDisplay(enabled,active,configured,managed,mode,photo,maintenance)
+            check(allowed==(enabled && active && configured && !managed && (mode==DisplayMode.PANEL || photo==LOCAL_PHOTOS) && !maintenance))
+            check(modeMayLaunch(true,allowed)==allowed)
+            check(modeMayLaunch(false,allowed))
+        }
+    }
+    checkCase("built-in photos require selected content URIs with bounded count"){
+        val d=SettingsDraft("",2324,"04:30",70,false,photoPackage=LOCAL_PHOTOS)
+        check(!SettingsValidation.valid(d))
+        check(SettingsValidation.valid(d.copy(localPhotos=listOf("content://photo/1"))))
+        check(!SettingsValidation.valid(d.copy(localPhotos=listOf("file:///secret"))))
+        check(!SettingsValidation.valid(d.copy(localPhotos=List(201){"content://photo/$it"})))
+        check(SettingsValidation.valid(d.copy(photoPackage="org.external.photos")))
+    }
     println("$count test groups passed")
 }

@@ -151,6 +151,7 @@ class KioskService:Service(),ApiActions {
                 val now=SystemClock.elapsedRealtime()
                 observeActual(now)
                 if(config.mqttSettings.enabled)powerSync.tick(now)
+                MainActivity.current?.syncDisplaySurface()
                 updateMode(now)
                 updateBootUnlock()
                 updateDisplayHold(now)
@@ -429,19 +430,22 @@ class KioskService:Service(),ApiActions {
             launchWakeSurface(false)
         }
     }
+    private fun modeCanLaunch():Boolean=modeMayLaunch(getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+        allowLockedDisplay(config.showOverLock,config.controlActive,config.configured,config.managed,config.desiredMode,config.photoPackage,MainActivity.current?.maintenanceActive==true))
     private fun observeMode():ModeObservation=modeObserver.observe(actualOn,config.photoPackage)
     private fun launchMode():String?{
         if(!config.controlActive)return "control_disabled"
         if(!actualOn)return "screen_off_deferred"
-        if(getSystemService(KeyguardManager::class.java).isKeyguardLocked)return "keyguard_locked"
+        if(!modeCanLaunch())return "keyguard_locked"
         if(config.managed && config.desiredMode==DisplayMode.PHOTOS)return "managed_mode_not_supported"
         config.modeError(config.desiredMode)?.let{return it}
+        MainActivity.current?.syncDisplaySurface()
         val observed=observeMode()
         if(observed.mode==config.desiredMode.wire)return null
         if(MainActivity.current?.isInForeground!=true && !Settings.canDrawOverlays(this) && !owner)return "background_launch_permission_required"
         val intent=when(config.desiredMode){
             DisplayMode.PANEL->Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            DisplayMode.PHOTOS->PhotoApps.launch(this,config.photoPackage) ?: return "photo_app_missing"
+            DisplayMode.PHOTOS->if(config.photoPackage==LOCAL_PHOTOS)Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP) else PhotoApps.launch(this,config.photoPackage) ?: return "photo_app_missing"
         }
         return try{startActivity(intent);modeVerifyUntil=SystemClock.elapsedRealtime()+4000;null}
         catch(_:Exception){"activity_launch_failed"}
@@ -458,7 +462,7 @@ class KioskService:Service(),ApiActions {
             modeError=if(lastMode.reason=="usage_access_required")lastMode.reason else "activity_not_confirmed"
             SafeLog.add("Kiosk restore not confirmed: $modeError")
         }
-        val unlocked=!getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val unlocked=modeCanLaunch()
         val maintenance=MainActivity.current?.maintenanceActive==true
         if(modePending && config.controlActive && config.configured && actualOn && unlocked && !maintenance && !gate.commandActive && !gate.testActive){
             modePending=false
@@ -471,7 +475,7 @@ class KioskService:Service(),ApiActions {
             SafeLog.add("Kiosk restore attempt ${wakeRestore.attempts}: ${error ?: "launch requested"}")
             // If the permission/configuration is missing, don't repeatedly steal focus.
             if(error in listOf("background_launch_permission_required","dashboard_not_configured","photo_app_missing","managed_mode_not_supported") ||
-                (config.desiredMode==DisplayMode.PHOTOS && !modeObserver.allowed()))wakeRestore.cancel()
+                (config.desiredMode==DisplayMode.PHOTOS && config.photoPackage!=LOCAL_PHOTOS && !modeObserver.allowed()))wakeRestore.cancel()
         }
     }
     private fun mode(target:DisplayMode):ApiReply{
@@ -480,7 +484,7 @@ class KioskService:Service(),ApiActions {
             config.modeError(target)?.let{modeError=it;return@ui it}
             if(!config.persistMode(target))return@ui "persistence_failed"
             wakeRestore.cancel();modeVerifyUntil=0
-            if(!actualOn || getSystemService(KeyguardManager::class.java).isKeyguardLocked){
+            if(!actualOn || !modeCanLaunch()){
                 requestModeRestore();modeError=if(!actualOn)"screen_off_deferred" else "keyguard_locked";return@ui modeError
             }
             modePending=false
@@ -525,6 +529,7 @@ class KioskService:Service(),ApiActions {
             .put("power_error",powerSync.error)
             .put("api_listening",isListening)
             .put("auto_brightness_actual",if(Settings.System.canWrite(this))DeviceBrightness.isAuto(this) else JSONObject.NULL)
+            .put("show_over_lock",config.showOverLock).put("keyguard_locked",getSystemService(KeyguardManager::class.java).isKeyguardLocked)
             .put("kiosk_paused",config.paused).put("auto_brightness",config.autoBrightness).put("http_enabled",config.httpEnabled).put("mqtt_state",mqttPhase)
             .put("battery_exempt",pm.isIgnoringBatteryOptimizations(packageName))
             .put("display_state",displayName()).put("dashboard_state",if(!config.dashboardConfigured)"not_configured" else a?.dashboardState ?: "unavailable")

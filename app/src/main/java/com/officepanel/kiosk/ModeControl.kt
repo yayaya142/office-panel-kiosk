@@ -40,9 +40,13 @@ class ModeObserver(private val context:Context){
     }
     fun observe(screenOn:Boolean,photo:String):ModeObservation{
         if(!screenOn)return ModeObservation("unknown","screen_off")
-        if(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)return ModeObservation("unknown","keyguard_locked")
+        val locked=context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val a=MainActivity.current
-        if(a?.isInForeground==true && a.hasWindowFocus() && !a.settingsOpen)return if(a.config.dashboardConfigured)ModeObservation("Panel") else ModeObservation("unknown","dashboard_not_configured")
+        if(a?.isInForeground==true && a.hasWindowFocus() && !a.settingsOpen && (!locked || a.lockedDisplayAllowed)){
+            if(a.localSlideshowVisible)return ModeObservation("Photos")
+            if(a.config.desiredMode==DisplayMode.PANEL && a.config.dashboardConfigured)return ModeObservation("Panel")
+        }
+        if(locked)return ModeObservation("unknown","keyguard_locked")
         if(!allowed()){cursor=0;resumed=null;return ModeObservation("unknown","usage_access_required")}
         val now=System.currentTimeMillis()
         val mono=SystemClock.elapsedRealtime()

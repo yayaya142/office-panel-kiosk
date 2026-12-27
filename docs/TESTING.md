@@ -1,4 +1,4 @@
-# Testing — 0.8.0 — 2026-12-26
+# Testing — 0.9.0 — 2026-12-27
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
@@ -116,3 +116,8 @@ Record device/firmware, APK SHA, date, permission settings, mode/target and actu
 | Signed rollback -r without uninstall, remove admin/special access and resume Fotoo, Tasker unaffected | NOT TESTED — SM-T290 |
 
 Stop trial and recover if display cannot be woken, keyguard blocks unattended mode, service disappears, user changes other settings unexpectedly, or unique ID collision. Do not reset or change launcher. If permissions are denied, report failure/unknown; do not automatically grant or use accessibility/root.
+
+## 0.9.0 physical lock-screen acceptance (NOT TESTED)
+- Enable an Android PIN and opt in. After first unlock, lock with HA OFF, wake with HA ON; Panel visible but Android still locked. Corner settings request unlock; cancel and verify no settings. Remote Exit returns lock screen, Enter restores.
+- Choose multiple images in built-in frame, save and switch HA mode. Confirm slideshow advances and remains visible above lock; revoke image access and verify graceful failure. External Fotoo remains deferred until unlock.
+- Reboot with secure lock; unlock once, verify saved credentials, URI access, mode and pause. Repeat on both Samsung tablets.

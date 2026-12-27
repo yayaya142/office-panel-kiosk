@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — 2026-12-27
+- Optional lock-screen kiosk surface for Panel and built-in local photo slideshow; Android unlock required for settings. Secure device password is not bypassed.
+- Read-only selected-image slideshow, 15 seconds per image, existing external app mode preserved (requires unlock).
+- Build 21; physical locked display, wake, exit and first unlock acceptance pending.
+
 ## 0.8.0 — 2026-12-26
 - HA MQTT Discovery: Automatic brightness switch (actual and requested states) and non-retained Enter kiosk button. Exit wins simultaneous commands.
 - Boot/package replacement arms kiosk restore on non-owner devices; respect pause, HA OFF, permissions and secure lock.

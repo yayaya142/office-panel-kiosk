@@ -120,3 +120,10 @@ internal fun shouldRestoreAfterBoot(active:Boolean,configured:Boolean,desiredOn:
 /** Only a non-secure lock screen may be dismissed after boot, once, after target synchronization. */
 internal fun shouldDismissBootKeyguard(active:Boolean,desiredOn:Boolean,actualOn:Boolean,locked:Boolean,secure:Boolean,synced:Boolean,busy:Boolean)=
     active && desiredOn && actualOn && locked && !secure && synced && !busy
+
+/** Own activities only. A third-party photo app controls its own keyguard visibility. */
+const val LOCAL_PHOTOS="com.officepanel.kiosk.local_photos"
+internal fun ownDisplay(mode:DisplayMode,photo:String)=mode==DisplayMode.PANEL || photo==LOCAL_PHOTOS
+internal fun allowLockedDisplay(enabled:Boolean,active:Boolean,configured:Boolean,managed:Boolean,mode:DisplayMode,photo:String,maintenance:Boolean)=
+    enabled && active && configured && !managed && ownDisplay(mode,photo) && !maintenance
+internal fun modeMayLaunch(locked:Boolean,allowOwnAboveLock:Boolean)=!locked || allowOwnAboveLock

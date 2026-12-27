@@ -140,7 +140,7 @@ class DashboardCare {
 }
 
 /** Shared validation for first setup, changes and host tests. */
-data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="",val pinEnabled:Boolean=true,val pixelShift:Boolean=false,val dashboardWatchdog:Boolean=true,val autoBrightness:Boolean=false)
+data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="",val pinEnabled:Boolean=true,val pixelShift:Boolean=false,val dashboardWatchdog:Boolean=true,val autoBrightness:Boolean=false,val showOverLock:Boolean=false,val localPhotos:List<String> = emptyList())
 object SettingsValidation {
     fun urlOk(url:String)=url.length in 1..2048 && Origin.parse(url)!=null
     // An explicit non-empty URL must still validate; blank is allowed only with a photo app.
@@ -156,7 +156,7 @@ object SettingsValidation {
     fun refreshOk(time:String)=time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))
     fun pinOk(pin:String)=pin.matches(Regex("[0-9]{4,12}"))
     fun brightnessOk(level:Int?)=level!=null && level in 0..100
-    fun valid(d:SettingsDraft)=displayOk(d.url,d.photoPackage)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid() && d.deviceName.length in 1..64 && !d.deviceName.any{it.isISOControl()} && (d.recoveryId.isEmpty() || DeviceIdentity.valid(d.recoveryId))
+    fun valid(d:SettingsDraft)=(d.photoPackage!=LOCAL_PHOTOS || d.localPhotos.isNotEmpty()) && d.localPhotos.size<=200 && d.localPhotos.all{it.startsWith("content://") && it.length<=4096} && displayOk(d.url,d.photoPackage)&&portOk(d.port)&&refreshOk(d.refresh)&&brightnessOk(d.brightness)&&d.mqtt.valid() && d.deviceName.length in 1..64 && !d.deviceName.any{it.isISOControl()} && (d.recoveryId.isEmpty() || DeviceIdentity.valid(d.recoveryId))
 }
 
 data class ApiRequest(val method:String, val path:String, val headers: Map<String,String>, val body:String)
