@@ -140,3 +140,18 @@ internal fun modeMayLaunch(locked:Boolean,allowOwnAboveLock:Boolean)=!locked || 
 /** Startup UI can render from saved config immediately; it never changes screen power. */
 internal fun bootMayShow(active:Boolean,configured:Boolean,desiredOn:Boolean,interactive:Boolean,mayShowAboveLock:Boolean,maintenance:Boolean,busy:Boolean)=
     active && configured && desiredOn && interactive && mayShowAboveLock && !maintenance && !busy
+
+/** Optional local input protection; a saved setting never changes existing installs implicitly. */
+internal fun blockLockedPanelInput(enabled:Boolean,overLock:Boolean,secure:Boolean,locked:Boolean,active:Boolean,mode:DisplayMode)=
+    enabled && overLock && secure && locked && active && mode==DisplayMode.PANEL
+
+/** Once a gesture is blocked, its tail must not reach the dashboard after unlock. */
+internal class LockedGesture {
+    private var blocked=false
+    fun shouldBlock(down:Boolean,end:Boolean,locked:Boolean):Boolean {
+        if(down)blocked=locked else if(locked)blocked=true
+        val result=blocked
+        if(end)blocked=false
+        return result
+    }
+}

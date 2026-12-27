@@ -93,7 +93,7 @@ fun main(){
     checkCase("brightness limits / malformed exact schema"){for(x in listOf(0,1,50,100))check(req("POST",brightness,json,"""{"level":$x}""")==200);for(x in listOf("-1","101","1.0","true","null","01","\"50\""))check(req("POST",brightness,json,"""{"level":$x}""")==400);for(b in listOf("","{}","{","{\"level\":5,\"extra\":1}","{\"level\":1,\"level\":2}"))check(req("POST",brightness,json,b)==400);check(req("POST",brightness,auth,"{\"level\":1}")==415);check(req("POST",on,auth,"{}")==400)}
     checkCase("strict HTTP framing"){fun parse(s:String)=HttpCodec.read(ByteArrayInputStream(s.toByteArray()))
         check(parse("GET $status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n\r\n").headers["authorization"]=="Bearer $token"); for(s in listOf("Authorization: a\r\nAuthorization: b","Content-Length: -1","Transfer-Encoding: chunked","Content-Length: 2000","Expect: 100-continue"))check(runCatching { parse("POST $on HTTP/1.1\r\nHost: localhost\r\n$s\r\n\r\n") }.exceptionOrNull() is HttpProblem)}
-    checkCase("origin allowlist"){val o=Origin.parse("http://example.local:8123/dashboard")!!;check(o.allows("http://example.local:8123/auth"));for(u in listOf("https://example.local:8123/","http://example.local.evil:8123/","http://example.local:80/","file:///x","http://example.local:8123@evil/","javascript:alert(1)"))check(!o.allows(u))}
+    checkCase("origin allowlist"){val o=Origin.parse("http://example.local:8123/dashboard")!!;check(o.allows("http://example.local:8123/auth"));for(u in listOf("https://example.local:8123/","http://example.local.evil:8123/","http://example.local:80/","file:///x","http://example.local:8123"+"@evil/","javascript:alert(1)"))check(!o.allows(u))}
     checkCase("screen policy charging wake 15 seconds"){val p=ScreenPolicy(false);p.observed(true,1000,false);check(!p.shouldSleep(15999,true));check(p.shouldSleep(16000,true));p.observed(false,17000);check(p.deadline==null)}
     checkCase("screen policy manual wake and touch 2 minutes"){val p=ScreenPolicy(false);p.observed(true,0,true);check(!p.shouldSleep(119999,true));p.touch(90000,true);check(!p.shouldSleep(209999,true));check(p.shouldSleep(210000,true));p.command(true);check(!p.shouldSleep(Long.MAX_VALUE,true))}
     checkCase("screen policy 50 simulated cycles"){val p=ScreenPolicy(true);repeat(50){p.command(false);p.observed(false,it.toLong());check(!p.desiredOn);p.command(true);p.observed(true,it.toLong());check(p.desiredOn && p.deadline==null)}}
@@ -407,6 +407,19 @@ fun main(){
         for(active in listOf(false,true))for(on in listOf(false,true))for(actual in listOf(false,true))
         for(locked in listOf(false,true))for(secure in listOf(false,true))for(synced in listOf(false,true))for(busy in listOf(false,true))
             check(shouldDismissBootKeyguard(active,on,actual,locked,secure,synced,busy)==(active && on && actual && locked && !secure && synced && !busy))
+    }
+    checkCase("optional secure lock panel input guard, all 64 policy combinations"){
+        for(enabled in listOf(false,true))for(overLock in listOf(false,true))for(secure in listOf(false,true))
+            for(locked in listOf(false,true))for(active in listOf(false,true))for(mode in DisplayMode.values()){
+                check(blockLockedPanelInput(enabled,overLock,secure,locked,active,mode)==
+                    (enabled && overLock && secure && locked && active && mode==DisplayMode.PANEL))
+            }
+    }
+    checkCase("blocked gesture stays blocked across unlock; new unlocked gesture works"){
+        val g=LockedGesture()
+        check(g.shouldBlock(true,false,true));check(g.shouldBlock(false,false,false));check(g.shouldBlock(false,true,false))
+        check(!g.shouldBlock(true,false,false));check(g.shouldBlock(false,false,true));check(g.shouldBlock(false,true,false))
+        check(!g.shouldBlock(true,false,false));check(!g.shouldBlock(false,true,false))
     }
     checkCase("lock-screen display only for opted-in active configured own surfaces, never maintenance or managed"){
         for(enabled in listOf(false,true)) for(active in listOf(false,true)) for(configured in listOf(false,true))

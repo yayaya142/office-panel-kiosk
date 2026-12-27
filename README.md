@@ -1,8 +1,8 @@
-# Office Panel Kiosk — 1.0.0
+# Office Panel Kiosk — 1.0.1
 
-One Android APK for Office Panel and Photo Frame; HA decides, MQTT executes. Panel = the configured dashboard WebView, Photos = an installed, user-selected Android app (e.g. Fotoo) or the built-in selected-image slideshow. English UI. No ads, cloud account, household policy, Tasker dependency or Google Photos client. Package com.officepanel.kiosk; minSdk 28, target 36. First target SM-T290 Android 11, Device Admin only; **do not make this app HOME or Device Owner** for the trial.
+One Android APK for Office Panel and Photo Frame; HA decides, MQTT executes. Panel = the configured dashboard WebView, Photos = an installed, user-selected Android app (e.g. Fotoo) or the built-in selected-image slideshow. English UI. No ads, cloud account, household policy, Tasker dependency or Google Photos client. Package com.officepanel.kiosk; minSdk 28, target 36. First target Android 11 test tablet, Device Admin only; **do not make this app HOME or Device Owner** for the trial.
 
-**First major release; physical acceptance of 1.0.0 remains pending.** User confirmed lock-screen Panel display on the older Samsung with 0.9.0 and reported substantially improved startup with 0.9.1. Android does not permit guaranteed background launch or unattended secure-lock-screen dismissal; an off-screen mode request is saved and launched upon wake/unlock rather than waking the screen. See DEVICE_SETUP and TESTING.
+**Security maintenance release; physical acceptance of 1.0.1 remains pending.** Existing settings and behavior are preserved by default. Android does not permit guaranteed background launch or unattended secure-lock-screen dismissal; an off-screen mode request is saved and launched upon wake/unlock rather than waking the screen. See DEVICE_SETUP and TESTING.
 
 ## Build and reproduce
 Follow [AGENTS.md](AGENTS.md) and the release documentation check on every version. The check validates version metadata; review feature descriptions and instructions manually. GitHub release and source synchronization are separate steps.
@@ -14,19 +14,20 @@ export KOTLIN_HOME=/path/to/kotlinc
 export KIOSK_KEYSTORE=/private/path/OfficePanelKiosk-signing.p12
 export KIOSK_KEY_PASSWORD_FILE=/private/path/OfficePanelKiosk-signing-password.txt
 ./scripts/check-release-docs.sh
+python3 scripts/check-privacy.py
 ./scripts/test-core.sh
 ./scripts/test-updater.sh
 ./scripts/test-mqtt.sh # local Mosquitto and mosquitto_passwd
 ./scripts/build-apk.sh
 ```
-Output build/standalone/OfficePanelKiosk-1.0.0.apk. Keep original signing key and passphrase separately outside git and back up securely; neither included. Gradle and standalone read version.properties.
+Output build/standalone/OfficePanelKiosk-1.0.1.apk. Keep original signing key and passphrase separately outside git and back up securely; neither included. Gradle and standalone read version.properties.
 
 ## Install / update (after approval)
 Do not uninstall existing app. Copy its MQTT device ID from local settings as a safety measure. Save existing global brightness/adaptive mode and photo app settings.
 ```bash
-adb -s <approved-serial> install -r OfficePanelKiosk-1.0.0.apk
+adb -s <approved-serial> install -r OfficePanelKiosk-1.0.1.apk
 ```
-Same package/signature, versionCode 23 > 22 (and rollback code 6), no deliberate settings migration or cookie reset; upgrade persistence requires Android runtime verification. For new devices choose a dashboard URL, photo app, or both; a dashboard URL is optional for Photos-only tablets. Choose an optional PIN and unique name; enable MQTT and enter dedicated credentials if remote control is needed. Existing credentials stay when both fields are blank. No changes to HA or tablet have been made. See DEVICE_SETUP for manually granted permissions and Samsung settings. Notification opens settings (PIN if enabled); five quick corner taps in Panel also work. Android launcher remains the original. Launching kiosk brings requested mode back when possible.
+Same package/signature, versionCode 24 > 23 (and rollback code 6), no deliberate settings migration or cookie reset; upgrade persistence requires Android runtime verification. For new devices choose a dashboard URL, photo app, or both; a dashboard URL is optional for Photos-only tablets. Choose an optional PIN and unique name; enable MQTT and enter dedicated credentials if remote control is needed. Existing credentials stay when both fields are blank. No changes to HA or tablet have been made. See DEVICE_SETUP for manually granted permissions and Samsung settings. Notification opens settings (PIN if enabled); five quick corner taps in Panel also work. Android launcher remains the original. Launching kiosk brings requested mode back when possible.
 
 ## Exit and restore without clearing data (0.5.2)
 - Open Office Panel Kiosk using its Android launcher icon. A temporary five-second recovery offer appears. Choose Open settings / skip kiosk and enter the existing PIN if enabled to pause control and open settings with normal Android system bars. Start kiosk now or wait to enter the kiosk. HA wake, mode switch, boot and settings notification do not show this offer.
@@ -55,16 +56,16 @@ Under Display, select a photo/slideshow app and leave Home Assistant dashboard U
 - Enabled MQTT remains connected and reports live telemetry during local pause and remote Exit kiosk; Android foreground service restarts where OS permits. Explicitly disabling MQTT or releasing the device stops MQTT. Force-stop, OEM kills, lost Wi-Fi or broker outages can still interrupt it.
 - Home Assistant MQTT Discovery adds **Exit kiosk** (non-retained PRESS; Enter kiosk added in 0.8.0) and **Kiosk paused** status. Exit persists pause and prevents automatic control/lock re-entry; attempts to exit Android lock task and return to ordinary Home if the kiosk Activity is foreground. Managed HOME/lock policy may limit exit; no Device Owner changes. Resume locally or with HA Enter kiosk. Other commands are rejected while paused. Retained targets may be replayed on explicit resume.
 - Display → Automatic brightness (Android adaptive) → Save. Requires Change system settings permission and supported Android hardware. HA manual brightness commands are rejected while adaptive is enabled; manual slider disabled in adaptive mode.
-- Permissions shows live per-permission status, rationale, and a grant button; no automatic granting. Screen wake on Android 13+ now tries an internal short-lived blank wake activity in Panel and Photos, requiring background app switching permission when not foreground. No secure-lock bypass. Confirm physical wake on SM-P610 and SM-T290; use hardware power button if it fails.
+- Permissions shows live per-permission status, rationale, and a grant button; no automatic granting. Screen wake on Android 13+ now tries an internal short-lived blank wake activity in Panel and Photos, requiring background app switching permission when not foreground. No secure-lock bypass. Confirm physical wake on Android 13 test tablet and Android 11 test tablet; use hardware power button if it fails.
 - Emergency Exit kiosk cannot work if the receiver is offline or the OS prevents exit. Keep the local startup escape and corner gesture.
 
 ## Wake restore and permission checklist (0.7.2)
 - Overview shows permission count and actual restore status; Permissions is available even during first setup. Each permission has a live green GRANTED or red MISSING badge and a grant button only when missing. No permissions are granted automatically; Device Owner not required.
 - Active kiosk restores the saved Panel or Photos mode on display ON, after Android unlock if necessary, with up to three bounded launch attempts per wake or explicit restore request. Requires background switching permission when not foreground. Logs show restore attempts. Local or HA Exit kiosk persists independent pause and prevents wake restore until explicitly resumed locally or through HA Enter kiosk; MQTT telemetry remains enabled.
-- Emergency Exit kiosk remains a non-retained MQTT button; no bypass of Android secure lock. Physical SM-P610/SM-T290 tests needed.
+- Emergency Exit kiosk remains a non-retained MQTT button; no bypass of Android secure lock. Physical Android 13 test tablet/Android 11 test tablet tests needed.
 
 ## Local screen test (0.7.2)
-Permissions → Test screen off for 5 seconds, then on now works while locally paused if the receiver is running (e.g. MQTT enabled), without resuming HA actuation or changing the persisted screen target. Requires Device Admin and, on Android 13+ without Device Owner, background switching permission. If wake fails, use hardware power. Physical SM-P610 test pending.
+Permissions → Test screen off for 5 seconds, then on now works while locally paused if the receiver is running (e.g. MQTT enabled), without resuming HA actuation or changing the persisted screen target. Requires Device Admin and, on Android 13+ without Device Owner, background switching permission. If wake fails, use hardware power. Physical Android 13 test tablet test pending.
 
 ## Screen wake and keep-awake (0.7.3)
 - Android 11 / API 30 field log on 0.7.0: OFF confirmed, ON intermittently failed despite MQTT online and granted permissions. On API 28–32, a legacy wake pulse now falls back once to the internal blank wake Activity if not confirmed after about 1.2s; the total confirmation window is 5s. On API 33+ the existing Activity path remains primary. Background switching permission enables the fallback; Android secure lock is not bypassed.
@@ -83,9 +84,13 @@ Permissions → Test screen off for 5 seconds, then on now works while locally p
 
 After a secure reboot, Android still requires the first manual device unlock. On BOOT_COMPLETED, if the saved target is ON, kiosk is active and the screen is already on, start our Panel or built-in slideshow immediately when background app switching permission is granted. Do not wait for MQTT before rendering; the receiver connects in parallel. Retained screen/mode commands still reconcile authoritative HA targets. The boot-only restore path retries up to ten times with widening intervals; ordinary screen-wake behavior remains bounded to three attempts. Pause, maintenance, secure lock restrictions, HA OFF, and missing permissions are respected. No new permissions or credential storage changes. Android/Samsung may delay BOOT_COMPLETED itself or prohibit background starts; do not promise a fixed boot time. Logs now record monotonic boot time, restore request/confirmation, and failure.
 
+## Security maintenance (1.0.1)
+
+Privacy checks inspect tracked source and packaged APK contents before publication; they are heuristic, not proof of absence of every secret. Existing MQTT endpoints and TLS settings remain unchanged; the Connections page explains certificate validation and unencrypted auto-discovery risk.
+
 ## Optional lock-screen display (0.9.0)
 
-Enable **Security → Show kiosk over Android lock screen**, save, and resume kiosk. Android PIN/password remains active. Panel and the built-in photo frame can be displayed and interacted with above the keyguard, while settings require Android unlock first. Anyone with physical access can interact with the visible HA dashboard; use a dedicated local-only non-admin HA account and avoid sensitive controls. Exit/pause removes our lock-screen surface. No secure keyguard dismissal or Device Owner changes.
+Enable **Security → Show kiosk over Android lock screen**, save, and resume kiosk. Android PIN/password remains active. Panel and the built-in photo frame remain visible above the keyguard; settings require Android unlock first. Optional in 1.0.1: **Require Android unlock to interact with dashboard** blocks local touch, keyboard and accessibility navigation of the Panel while securely locked; tap requests Android unlock. Default OFF for unchanged upgrades. MQTT and dashboard refresh remain independent. This is not HA authorization or redaction: use a dedicated local-only non-admin HA account, avoid sensitive controls, and disable lock-screen display for confidential data. Exit/pause removes our lock-screen surface. No secure keyguard dismissal or Device Owner changes.
 
 For photos while locked, under Display choose **Built-in photo frame (selected images)**, select up to 200 images via Android's document picker, and save. The frame advances every 15 seconds, with downsampled decoding off the UI thread. URI access is read-only and retained across ordinary restarts. External photo apps remain supported after unlock; we cannot force Fotoo or other apps to appear above the lock screen. After reboot with a secure lock, unlock once before Android makes credential-protected settings/HA login available. Background wake permissions and physical Samsung behavior still require testing.
 
@@ -96,7 +101,7 @@ For photos while locked, under Display choose **Built-in photo frame (selected i
 - Existing recovery UI, persistent HA login, photo-only settings, optional PIN, updates, diagnostics and MQTT receiver behavior retained. Review physical acceptance checklist in TESTING.
 
 ## Rollback
-The previously supplied 0.3.0 rollback APK (code 6) cannot downgrade 1.0.0 (code 23). If needed, build the desired older source with a new, strictly higher versionCode and the original private signing key; label it as rollback and never publish it as the normal update asset. See RECOVERY.
+The previously supplied 0.3.0 rollback APK (code 6) cannot downgrade 1.0.1 (code 24). If needed, build the desired older source with a new, strictly higher versionCode and the original private signing key; label it as rollback and never publish it as the normal update asset. See RECOVERY.
 
 ## Documents
 - [MQTT](docs/MQTT.md) — exact contract, topics, Discovery, permissions/ACL, power sync.

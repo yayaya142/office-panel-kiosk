@@ -1,20 +1,22 @@
 # Office Panel Kiosk — Backlog
 
 Last updated: 2026-12-27
-Current physical trial: user installed 0.5.0 and reported initial Home Assistant dashboard login working, but exit did not work. 0.8.0 (build 20) adds HA Enter/adaptive controls and boot restore, building on older-Android wake fallback and display keep-awake to continuous MQTT while paused, remote exit, adaptive brightness and Android 13+ wake attempt, building on attachment-based log sharing and expanded diagnostics, building on same-tab save and MQTT test on top of photo-only setup to the redesigned settings, optional PIN and dashboard care; physical acceptance remains open. Wireless install not yet confirmed.
+Current release: 1.0.1 (build 24). Physical acceptance of the optional secure-lock guard, upgrade behavior and reliability remains open. Historical issues below describe generic regression cases.
+
+- [ ] **OPK-020 (1.0.1): Secure-lock input protection.** Verify opt-in locked Panel blocks touch, keyboard and accessibility navigation; tap opens Android authentication, cancel stays locked; after unlock fresh gestures work; default-off upgrade, Photos and MQTT unchanged. Physical testing pending.
 
 ## P0 — Usability and reliable device control
 
-- [ ] **OPK-019 (1.0.0): Performance and keepalive hardening.** Shorter keepalive/backoff, delta-only acknowledged state batches, preferred NSD fast path, immediate telemetry and lazy first Panel WebView in Photos. Host tests verify state traffic, silent TCP failure and recovery; measure physical HA command-to-screen response, startup, overnight connectivity, Wi-Fi/broker restart, and compare Android battery/CPU behavior. No ownership/permission/credential changes. User reported 0.9.1 boot works much better.
+- [ ] **OPK-019 (1.0.0): Performance and keepalive hardening.** Shorter keepalive/backoff, delta-only acknowledged state batches, preferred NSD fast path, immediate telemetry and lazy first Panel WebView in Photos. Host tests verify state traffic, silent TCP failure and recovery; measure physical HA command-to-screen response, startup, overnight connectivity, Wi-Fi/broker restart, and compare Android battery/CPU behavior. No ownership/permission/credential changes. Field testing reported 0.9.1 boot works much better.
 
-- [ ] **OPK-018 (0.9.1): Slow first-unlock startup.** User reported 0.9.0 auto-restored on second screen wake, delayed first startup; subsequently reported 0.9.1 works much better. New boot broadcast fast path (already lit own surface, saved ON, permission), immediate event-driven restore, bounded ten-attempt boot retries and nonblocking retained MODE during boot. Verify time from first PIN unlock to visible kiosk and MQTT ready, with Wi-Fi normal/delayed and saved OFF/paused cases. Export logs if slow; Android broadcast latency remains outside app control.
+- [ ] **OPK-018 (0.9.1): Slow first-unlock startup.** Field testing reported 0.9.0 auto-restored on second screen wake, delayed first startup; subsequently reported 0.9.1 works much better. New boot broadcast fast path (already lit own surface, saved ON, permission), immediate event-driven restore, bounded ten-attempt boot retries and nonblocking retained MODE during boot. Verify time from first PIN unlock to visible kiosk and MQTT ready, with Wi-Fi normal/delayed and saved OFF/paused cases. Export logs if slow; Android broadcast latency remains outside app control.
 
-- [ ] **OPK-017 (0.9.0): Optional lock-screen display.** Panel and built-in local slideshow above secure Android keyguard; settings require Android unlock. Verify with PIN on both tablets: HA ON/OFF, mode switches, Exit/Enter, settings auth cancellation, restart (first manual unlock), external photo app deferral, and persistence of selected photos/session. User confirmed Panel over secure lock on older Samsung with 0.9.0; other cases remain unverified. Visible dashboard remains interactive; no claim that local-only access alone guarantees security.
+- [ ] **OPK-017 (0.9.0): Optional lock-screen display.** Panel and built-in local slideshow above secure Android keyguard; settings require Android unlock. Verify with PIN on both tablets: HA ON/OFF, mode switches, Exit/Enter, settings auth cancellation, restart (first manual unlock), external photo app deferral, and persistence of selected photos/session. Field testing confirmed Panel over secure lock on Android 11 test tablet with 0.9.0; other cases remain unverified. Visible dashboard remains interactive; no claim that local-only access alone guarantees security.
 
 ### 0.8.0 — implemented; physical acceptance pending
 
 - [ ] **OPK-013: HA automatic brightness control.** Implemented MQTT switch with observed and requested state, acknowledgments/errors, reconnect behavior, and system-settings permission handling. Manual brightness must not silently override adaptive mode. Verify both tablets.
-- [ ] **OPK-014: SM-T290 wake remains unreliable after 0.7.3.** 0.8.0 tries blank Activity first, then legacy pulse and a bounded repeat; collect fresh 0.8.0 logs immediately after a failed ON; distinguish legacy pulse, wake Activity, actual display state, secure lock and Samsung power/background restrictions. Verify 10 consecutive HA OFF/ON cycles on the old tablet and regressions on the newer one. Do not label previous fallback as physically successful.
+- [ ] **OPK-014: Android 11 test tablet wake remains unreliable after 0.7.3.** 0.8.0 tries blank Activity first, then legacy pulse and a bounded repeat; collect fresh 0.8.0 logs immediately after a failed ON; distinguish legacy pulse, wake Activity, actual display state, secure lock and Samsung power/background restrictions. Verify 10 consecutive HA OFF/ON cycles on the old tablet and regressions on the newer one. Do not label previous fallback as physically successful.
 - [ ] **OPK-015: Enter kiosk from HA.** Implemented a non-retained MQTT Discovery button (paired with Exit kiosk) that explicitly resumes a locally paused, configured device via the still-running receiver, reconciles saved desired screen/mode, and reports result. Reject retained/replayed button events; respect secure Android lock and permission limits, preserve local escape and avoid silent Device Owner changes.
 - [ ] **OPK-016: Automatically restore kiosk after reboot.** Boot/package receiver now explicitly arms service restore even without managed Device Owner. Test the non-owner background launch path on Android 11 and 13 using existing granted permissions; restore previously active kiosk without manual launcher countdown, respecting explicit persistent pause, HA desired OFF, boot/unlock and OS restrictions. Verify actual device restart, MQTT reconnection and restoration of Panel/Photos. Do not provision Device Owner, alter launcher, or reset accounts without explicit authorization.
 
@@ -27,8 +29,8 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
   - Normal Android bars in paused/maintenance state. Full Release remains separate. Screen pinning / Device Owner HOME constraints may require OS-specific intervention. No reset or new owner setup.
 
 - [ ] **OPK-002: Complete wireless APK update acceptance.**
-  - User reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
-  - Publish exact signed asset `OfficePanelKiosk-1.0.0.apk` under stable tag `v1.0.0` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
+  - Field testing reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
+  - Publish exact signed asset `OfficePanelKiosk-1.0.1.apk` under stable tag `v1.0.1` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
   - Test older 0.5.x -> 0.6.0 stable release over Wi-Fi without cable/uninstall. 0.5.2 is available for in-place cable installation if the older updater is not ready. Verify versionCode, same signer, settings, MQTT ID and retained HA session. Capture actionable status on no release, permission denied, invalid asset, network/digest/installer failure.
 
 ## P1 — HA session and dashboard behavior
@@ -57,15 +59,15 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
   - Physical acceptance: test both tablets, including Samsung background process survival; visual layout check on actual tablet.
 
 - [ ] **OPK-007: Photos-only setup acceptance (0.6.1).**
-  - User reported the dashboard URL was required despite selecting a photo application. Now either valid dashboard URL or selected photo app suffices; photo-only selects Photos, skips dashboard load and rejects Panel/reload until configured.
+  - Field testing reported the dashboard URL was required despite selecting a photo application. Now either valid dashboard URL or selected photo app suffices; photo-only selects Photos, skips dashboard load and rejects Panel/reload until configured.
   - Test setup, reopen, restart, MQTT commands and add a dashboard later on both tablets. Check password reveal/hide icons for typed MQTT password and PIN fields.
 
 - [ ] **OPK-008: Save stays on current tab and actionable MQTT diagnostics (0.6.2–0.6.3).**
-  - User reported Save returns to Overview and Refresh MQTT shows unavailable. Implemented preserved selected page/scroll, save timestamp, automatic status, paused/disabled messaging, independent login test, reconnect and log file/copy/share.
-  - Verify on both tablets, including paused startup, first setup, valid/invalid credentials, actual HA control and log persistence/export. User SM-P610 / Android 13 report on 0.6.2 confirms successful auto/manual broker login while locally paused; live receiver and HA topics not verified. 0.6.3 shares a complete timestamped .txt attachment; verify recipient can open it, old logs survive upgrade, and new phase/timing logs omit secrets.
+  - Field testing reported Save returns to Overview and Refresh MQTT shows unavailable. Implemented preserved selected page/scroll, save timestamp, automatic status, paused/disabled messaging, independent login test, reconnect and log file/copy/share.
+  - Verify on both tablets, including paused startup, first setup, valid/invalid credentials, actual HA control and log persistence/export. Android 13 field report on 0.6.2 confirms successful auto/manual broker login while locally paused; live receiver and HA topics not verified. 0.6.3 shares a complete timestamped .txt attachment; verify recipient can open it, old logs survive upgrade, and new phase/timing logs omit secrets.
 
 - [ ] **OPK-009: Continuous MQTT, emergency exit, wake and adaptive brightness (0.7.2).**
-  - User reports screen OFF works but ON may fail. Previous Android 13 Photos path returned false without attempting wake. New blank wake Activity attempts both modes with overlay permission; verify on actual SM-P610 and SM-T290, secure screen lock and app switching.
+  - Field reports screen OFF works but ON may fail. Previous Android 13 Photos path returned false without attempting wake. New blank wake Activity attempts both modes with overlay permission; verify on actual Android 13 test tablet and Android 11 test tablet, secure screen lock and app switching.
   - Verify MQTT remains online during pause/exit, reboot and update; disabled MQTT/release stops receiver; other control blocked while paused. HA Exit kiosk nonretained, no replay on reconnect, local resume and lock task behavior; test with settings/PIN open, Photos foreground and display OFF.
   - Verify permissions card states refresh after system dialogs; adaptive/manual system brightness change, no manual HA override while adaptive. Samsung battery restrictions remain manual.
 
@@ -74,10 +76,10 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
   - Wake and user-present events arm bounded re-entry, respecting paused/maintenance and secure lock. Verify wake from launcher/Photos/Panel, new permission grants, HA Exit kiosk keeping pause after power-cycle, and manual resume.
 
 - [ ] **OPK-011: Local screen test while paused (0.7.2).**
-  - SM-P610 user log from 0.7.0 shows all six permissions granted, MQTT online, and kiosk paused. Old test blocked with misleading Device Admin message. Allow explicit local OFF/ON test while paused with running receiver, preserve HA target/pause; show precise missing prerequisite. Physical test pending.
+  - Regression: explicit local OFF/ON test should be available while paused if the receiver and required permissions are active. Preserve HA target/pause; show accurate missing prerequisites.
 
 - [ ] **OPK-012: Intermittent older Android wake and display timeout (0.7.3; GitHub #1).**
-  - SM-T290 Android 11 user log on 0.7.0: three ON confirmations failed after successful OFF; two ON confirmations succeeded. All six permissions allowed at export; MQTT online, locally paused. This is not evidence of failed ON during pause or of timeout while actively holding ON.
+  - Regression: intermittent wake failures after successful OFF on older Android. Confirm legacy wake fallback, screen hold and explicit pause separately.
   - Add bounded legacy-to-Activity fallback; confirmed mode display hold only while active and desired ON. Verify 10 consecutive OFF/ON cycles and at least 10 minutes over the prior timeout on Panel and Photos; pause, OFF, maintenance and physical lock must release hold. Preserve HA session, MQTT and settings; current physical test pending.
 
 ## Acceptance status

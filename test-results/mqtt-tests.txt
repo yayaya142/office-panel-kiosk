@@ -1,4 +1,4 @@
-/workspace/scratch/c69501cc4482/.toolchain/mqtt/paho.jar: OK
+Pinned MQTT dependency checksum: OK
 PASS Mosquitto refuses wrong credentials
 PASS isolated MQTT login probe: valid/invalid credentials, live receiver unaffected
 PASS retained replay barrier and mode/screen independence on broker (fixture)

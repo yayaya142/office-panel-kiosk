@@ -140,7 +140,7 @@ class DashboardCare {
 }
 
 /** Shared validation for first setup, changes and host tests. */
-data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="",val pinEnabled:Boolean=true,val pixelShift:Boolean=false,val dashboardWatchdog:Boolean=true,val autoBrightness:Boolean=false,val showOverLock:Boolean=false,val localPhotos:List<String> = emptyList())
+data class SettingsDraft(val url:String,val port:Int,val refresh:String,val brightness:Int,val dailyEnabled:Boolean,val httpEnabled:Boolean=false,val mqtt:MqttSettings=MqttSettings(),val deviceName:String="Office Panel",val photoPackage:String="",val recoveryId:String="",val pinEnabled:Boolean=true,val pixelShift:Boolean=false,val dashboardWatchdog:Boolean=true,val autoBrightness:Boolean=false,val showOverLock:Boolean=false,val localPhotos:List<String> = emptyList(),val protectLockedPanel:Boolean=false)
 object SettingsValidation {
     fun urlOk(url:String)=url.length in 1..2048 && Origin.parse(url)!=null
     // An explicit non-empty URL must still validate; blank is allowed only with a photo app.

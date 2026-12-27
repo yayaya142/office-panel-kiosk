@@ -41,6 +41,49 @@ class MainActivity:Activity(){
     private var photoDraft:List<String> = emptyList()
     private var photoSelectionChanged:(()->Unit)?=null
     private var lockAuthPending=false
+    private var panelUnlockPending=false
+    private val lockedGesture=LockedGesture()
+    private var deliveredTouch=false
+    private var protectedWeb:WebView?=null
+    private var protectedFocus=false
+    private var protectedTouchFocus=false
+    private var protectedAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    private val blockedKeys=mutableSetOf<Int>()
+    private fun panelInputBlocked()=::config.isInitialized && config.protectLockedPanel && blockLockedPanelInput(
+        config.protectLockedPanel,config.showOverLock,keyguard.isDeviceSecure,keyguard.isKeyguardLocked,
+        config.controlActive,config.desiredMode)
+    private fun syncPanelInputProtection(){
+        val w=web
+        if(protectedWeb!=null && (protectedWeb!==w || !panelInputBlocked())){
+            protectedWeb?.let{old->
+                old.isFocusable=protectedFocus
+                old.isFocusableInTouchMode=protectedTouchFocus
+                old.importantForAccessibility=protectedAccessibility
+            }
+            protectedWeb=null
+        }
+        if(w!=null && protectedWeb!==w && panelInputBlocked()){
+            protectedFocus=w.isFocusable
+            protectedTouchFocus=w.isFocusableInTouchMode
+            protectedAccessibility=w.importantForAccessibility
+            w.clearFocus()
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(w.windowToken,0)
+            w.isFocusableInTouchMode=false
+            w.isFocusable=false
+            w.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            protectedWeb=w
+        }
+    }
+    private fun unlockPanel(){
+        if(panelUnlockPending || !panelInputBlocked())return
+        panelUnlockPending=true
+        handler.removeCallbacks(cornerHold)
+        runCatching{keyguard.requestDismissKeyguard(this,object:KeyguardManager.KeyguardDismissCallback(){
+            override fun onDismissSucceeded(){panelUnlockPending=false;syncDisplaySurface()}
+            override fun onDismissCancelled(){panelUnlockPending=false;syncDisplaySurface()}
+            override fun onDismissError(){panelUnlockPending=false;syncDisplaySurface()}
+        })}.onFailure{panelUnlockPending=false}
+    }
     private var lastShowWhenLocked:Boolean?=null
     private var dashboardDeferred=false
     private fun applyLockSurface(show:Boolean){
@@ -54,6 +97,7 @@ class MainActivity:Activity(){
     fun syncDisplaySurface(){
         if(!::config.isInitialized || !::root.isInitialized || leaving)return
         val locked=keyguard.isKeyguardLocked
+        syncPanelInputProtection()
         if(locked && settings!=null && config.setupComplete)closeSettings()
         applyLockSurface(lockedDisplayAllowed || (wakingUntil!=0L && owner && !keyguard.isDeviceSecure && config.controlActive && !settingsOpen))
         if(dashboardDeferred && isInForeground && actualOn && config.controlActive &&
@@ -270,6 +314,24 @@ class MainActivity:Activity(){
         if(config.paused){super.onBackPressed()}
     }
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        val action=event.actionMasked
+        val down=action==MotionEvent.ACTION_DOWN
+        val end=action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL
+        val locked=panelInputBlocked()
+        if(lockedGesture.shouldBlock(down,end,locked)){
+            if(deliveredTouch && !down){
+                val cancel=MotionEvent.obtain(event)
+                try{cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel)}finally{cancel.recycle()}
+            }
+            deliveredTouch=false
+            handler.removeCallbacks(cornerHold);tapCount=0
+            syncPanelInputProtection()
+            if(down && locked)unlockPanel()
+            return true
+        }
+        if(down && protectedWeb!=null)syncPanelInputProtection()
+        if(down)deliveredTouch=true
+        if(end)deliveredTouch=false
         if(settings!=null && config.setupComplete)maintenance.touch(SystemClock.elapsedRealtime())
         if(event.actionMasked==MotionEvent.ACTION_DOWN || event.actionMasked==MotionEvent.ACTION_MOVE || event.actionMasked==MotionEvent.ACTION_UP){
             lastTouchAt=SystemClock.elapsedRealtime()
@@ -297,6 +359,19 @@ class MainActivity:Activity(){
         }
         return result
     }
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean{
+        if(panelInputBlocked()){
+            syncPanelInputProtection()
+            if(event.action==KeyEvent.ACTION_DOWN)blockedKeys.add(event.keyCode)
+            else if(event.action==KeyEvent.ACTION_UP)blockedKeys.remove(event.keyCode)
+            return true
+        }
+        if(event.action==KeyEvent.ACTION_UP && blockedKeys.remove(event.keyCode))return true
+        return super.dispatchKeyEvent(event)
+    }
+    override fun dispatchKeyShortcutEvent(event:KeyEvent):Boolean=panelInputBlocked() || super.dispatchKeyShortcutEvent(event)
+    override fun dispatchGenericMotionEvent(event:MotionEvent):Boolean=panelInputBlocked() || super.dispatchGenericMotionEvent(event)
+    override fun dispatchTrackballEvent(event:MotionEvent):Boolean=panelInputBlocked() || super.dispatchTrackballEvent(event)
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun startControl(){
         if(config.receiverNeeded && (!startup.blocksControl || config.mqttSettings.enabled)) {
@@ -440,6 +515,7 @@ class MainActivity:Activity(){
         }
         root.addView(w,0,FrameLayout.LayoutParams(-1,-1))
         web=w
+        syncPanelInputProtection()
         if(!actualOn)w.visibility=View.INVISIBLE
         }catch(e:Exception){root.removeView(w);runCatching{w.destroy()};if(web===w)web=null;throw e}
     }
@@ -909,7 +985,13 @@ class MainActivity:Activity(){
         val mqttPort=field(p,"MQTT port",mqttSaved.port.toString(),"1883",InputType.TYPE_CLASS_NUMBER)
         val mqttName=field(p,"Preferred HA service name (optional)",mqttSaved.serviceName,"Automatically remember first unique instance")
         val mqttTls=toggle(p,"TLS encryption",mqttSaved.tls)
-        note(p,"Plain MQTT on port 1883 is unencrypted in transit. Only use a trusted LAN. Use a dedicated MQTT account.")
+        val mqttSecurity=note(p,"")
+        fun updateMqttSecurity(){
+            mqttSecurity.text=if(mqttTls.isChecked)
+                "TLS verifies the broker certificate and hostname. Use a trusted certificate and a matching manual hostname; do not disable validation."
+            else "Unencrypted MQTT: credentials and commands are visible on the network. Automatic discovery does not authenticate the broker. Use only a trusted private LAN, unique credentials per tablet and topic ACLs; TLS is recommended when supported."
+        }
+        mqttTls.setOnCheckedChangeListener{_,_->updateMqttSecurity()};updateMqttSecurity()
         val mqttUser=field(p,"MQTT username (leave both credentials blank to keep)","","Dedicated account",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
         val mqttPassword=field(p,"MQTT password","","Password",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         note(p,if(config.hasMqttCredentials)"Encrypted MQTT credentials saved" else "No MQTT credentials saved")
@@ -1003,7 +1085,9 @@ class MainActivity:Activity(){
         button(p,"Save log file"){saveLogs()}
         p=scroll.page("Security","Choose whether a PIN is needed to access kiosk settings.")
         val showOverLock=toggle(p,"Show kiosk over Android lock screen",config.showOverLock)
-        note(p,"Shows the interactive dashboard or built-in photo frame above Android's lock screen. The Android password remains enabled; settings require Android unlock. Anyone holding the device may use the visible dashboard. External photo apps may require unlocking. After reboot, unlock Android once.")
+        note(p,"Shows the dashboard or built-in photo frame above Android’s lock screen. Settings require Android unlock. External photo apps may require unlocking. After reboot, unlock Android once.")
+        val protectLockedPanel=toggle(p,"Require Android unlock to interact with dashboard",config.protectLockedPanel)
+        note(p,"Optional: when a secure Android lock screen is active, the dashboard remains visible but local touch and keyboard input are blocked. Tap to request Android unlock. MQTT remains active. Without this option, anyone holding the device can use the visible dashboard. This is local input protection, not Home Assistant read-only access.")
         val pinEnabled=toggle(p,"Require settings PIN",config.hasPin)
         note(p,"Turn off and save to remove the PIN. Anyone with physical access can then open settings and exit kiosk. This does not change Home Assistant login or MQTT credentials.")
         val pin=field(p,if(config.hasPin)"New PIN (leave blank to keep)" else "Create PIN (4–12 digits)","","",InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
@@ -1039,7 +1123,7 @@ class MainActivity:Activity(){
                 (mqttDraft.enabled && !replaceMqtt && !config.hasMqttCredentials)){
                 scroll.select("Connections");mqttPassword.error="Enter both dedicated MQTT username and password";return@button
             }
-            val draft=SettingsDraft(target,newPort!!,r,bright.progress,false,httpEnabled.isChecked,mqttDraft,deviceName.text.toString().trim(),photo,restore,pinEnabled.isChecked,pixelShift.isChecked,watchdog.isChecked,autoBrightness.isChecked,showOverLock.isChecked,photoDraft)
+            val draft=SettingsDraft(target,newPort!!,r,bright.progress,false,httpEnabled.isChecked,mqttDraft,deviceName.text.toString().trim(),photo,restore,pinEnabled.isChecked,pixelShift.isChecked,watchdog.isChecked,autoBrightness.isChecked,showOverLock.isChecked,photoDraft,protectLockedPanel.isChecked)
             val oldUrl=config.url
             savePending=true;save.isEnabled=false;result.setTextColor(SettingsStyle.muted);result.text="Saving…"
             worker.execute{

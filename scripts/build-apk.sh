@@ -11,6 +11,7 @@ BT="${ANDROID_BUILD_TOOLS:-$ANDROID_SDK_ROOT/build-tools/36.0.0}"
 PL="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
 source version.properties
 if [[ "${RECOVERY:-0}" != 1 ]]; then ./scripts/check-release-docs.sh; fi
+python3 scripts/check-privacy.py --self-test
 PAHO="$(./scripts/mqtt-dependency.sh)"
 OUT="$PWD/build/standalone"
 MANIFEST=app/src/main/AndroidManifest.xml
@@ -60,4 +61,5 @@ PYPAHO
 "$BT/zipalign" -f -p 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
 "$BT/apksigner" sign --ks "$KIOSK_KEYSTORE" --ks-key-alias officepanel --ks-pass "file:$KIOSK_KEY_PASSWORD_FILE" --out "$OUT/$NAME" "$OUT/aligned.apk"
 "$BT/apksigner" verify --verbose --print-certs "$OUT/$NAME"
+python3 scripts/check-privacy.py --apk "$OUT/$NAME"
 sha256sum "$OUT/$NAME"

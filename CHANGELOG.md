@@ -1,15 +1,21 @@
 # Changelog
 
+## 1.0.1 — 2026-12-27
+- Optional secure-lock Panel input protection, off by default; tap requests Android authentication without opening settings.
+- Clarify MQTT TLS/auto-discovery risks without changing existing connections.
+- Anonymize public documentation and add source/APK privacy gate.
+- Build 24; Android runtime acceptance pending.
+
 ## 1.0.0 — 2026-12-27
 - First major release: 10s MQTT keepalive, 1–30s reconnect backoff, fast preferred HA discovery and immediate local-state telemetry.
 - Bounded acknowledged QoS 1 batches and delta-only command status; preserve complete initial/HA birth/periodic state, LWT and all entity IDs.
 - Defer unnecessary WebView creation in Photos, reduce no-op window updates, faster safe dashboard recovery checks.
-- Build 23; 0.9.1 startup improvement user-confirmed; 1.0.0 physical performance acceptance pending.
+- Build 23; 0.9.1 startup improvement field-confirmed; 1.0.0 physical performance acceptance pending.
 
 ## 0.9.1 — 2026-12-27
 - Faster kiosk after first unlock: launch already-lit own surface on boot broadcast, immediate service restore, independent MQTT connection, bounded ten-attempt startup retries with shorter first retry.
 - Preserve secure lock, saved/HA OFF, pause and permissions; add boot elapsed diagnostics.
-- Build 22; user confirmed 0.9.0 lock-screen display on older Samsung, reported delayed first boot. Physical startup timing pending.
+- Build 22; field testing confirmed 0.9.0 lock-screen display on Android 11 test tablet, reported delayed first boot. Physical startup timing pending.
 
 ## 0.9.0 — 2026-12-27
 - Optional lock-screen kiosk surface for Panel and built-in local photo slideshow; Android unlock required for settings. Secure device password is not bypassed.
@@ -112,7 +118,7 @@
 - Add login_required dashboard_state for same-origin top-level HA authorization route; preserve legacy dashboard_loaded semantics, skip automatic daily refresh on login.
 - Confirm brightness disk commit before returning HTTP success; preserve state across normal reboot/update where OS allows.
 - Document manual_grace_seconds (including startup/charger/retry), boot behavior and Device Admin-only capabilities and constraints.
-- Add route/lifecycle/grace regressions and acceptance client first-request ON probe and power checks. Physical SM-T290 tests remain not run.
+- Add route/lifecycle/grace regressions and acceptance client first-request ON probe and power checks. Physical Android 11 test tablet tests remain not run.
 
 ## 0.2.0 — 2026-12-26 — stability / QOL candidate
 - Same package, signing certificate and preference keys; versionCode 2, centralized release version.
