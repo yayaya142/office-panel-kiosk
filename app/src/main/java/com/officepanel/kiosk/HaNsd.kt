@@ -18,21 +18,23 @@ class HaNsd(context:Context) {
         val lock=wifi.createMulticastLock("OfficePanel:HA-discovery").apply{setReferenceCounted(false)}
         val candidates=LinkedHashMap<String,NsdServiceInfo>()
         val finished=CountDownLatch(1)
+        val preferredFound=CountDownLatch(1)
         val listener=object:NsdManager.DiscoveryListener{
             override fun onDiscoveryStarted(serviceType:String){}
-            override fun onDiscoveryStopped(serviceType:String){finished.countDown()}
-            override fun onStartDiscoveryFailed(serviceType:String,errorCode:Int){finished.countDown()}
-            override fun onStopDiscoveryFailed(serviceType:String,errorCode:Int){finished.countDown()}
+            override fun onDiscoveryStopped(serviceType:String){finished.countDown();preferredFound.countDown()}
+            override fun onStartDiscoveryFailed(serviceType:String,errorCode:Int){finished.countDown();preferredFound.countDown()}
+            override fun onStopDiscoveryFailed(serviceType:String,errorCode:Int){finished.countDown();preferredFound.countDown()}
             override fun onServiceFound(info:NsdServiceInfo){
                 if(info.serviceType.trimEnd('.')!="_home-assistant._tcp")return
-                synchronized(candidates){if(candidates.size<32)candidates[info.serviceName]=info}
+                synchronized(candidates){if(candidates.size<32 || info.serviceName==preferred)candidates[info.serviceName]=info}
+                if(preferred.isNotEmpty() && info.serviceName==preferred)preferredFound.countDown()
             }
             override fun onServiceLost(info:NsdServiceInfo){synchronized(candidates){candidates.remove(info.serviceName)}}
         }
         try{
             lock.acquire()
             nsd.discoverServices("_home-assistant._tcp.",NsdManager.PROTOCOL_DNS_SD,listener)
-            try{finished.await(5,TimeUnit.SECONDS)}finally{runCatching{nsd.stopServiceDiscovery(listener)}}
+            try{(if(preferred.isNotEmpty())preferredFound else finished).await(5,TimeUnit.SECONDS)}finally{runCatching{nsd.stopServiceDiscovery(listener)}}
             val found=synchronized(candidates){
                 if(preferred.isNotEmpty())candidates[preferred] ?: throw MqttFailure("ha_instance_not_found")
                 else if(candidates.size==1)candidates.values.first() else throw MqttFailure(if(candidates.isEmpty())"ha_not_found" else "multiple_ha_instances")

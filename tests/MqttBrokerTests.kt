@@ -4,6 +4,7 @@ import org.eclipse.paho.client.mqttv3.*
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import java.io.File
 import java.net.ServerSocket
+import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,6 +39,34 @@ private class Observer(uri:String):AutoCloseable{
     fun send(topic:String,value:String,retain:Boolean=true,qos:Int=1){client.publish(topic,value.toByteArray(),qos,retain)}
     override fun close(){runCatching{if(client.isConnected)client.disconnect()};runCatching{client.close(true)}}
 }
+/** Keep TCP sockets open while discarding bytes to emulate a dead Wi-Fi link, not a clean TCP close. */
+private class StallProxy(private val upstreamPort:Int):AutoCloseable{
+    private val listener=ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))
+    val uri="tcp://127.0.0.1:${listener.localPort}"
+    val stalled=AtomicBoolean(false)
+    @Volatile private var client:Socket?=null
+    @Volatile private var upstream:Socket?=null
+    private fun pump(from:Socket,to:Socket){
+        Thread({
+            runCatching{
+                val buf=ByteArray(8192)
+                while(true){
+                    val n=from.getInputStream().read(buf);if(n<0)break
+                    if(!stalled.get()){to.getOutputStream().write(buf,0,n);to.getOutputStream().flush()}
+                }
+            }
+        },"mqtt-proxy-pump").apply{isDaemon=true;start()}
+    }
+    init{
+        Thread({
+            runCatching{
+                val c=listener.accept();client=c;val b=Socket("127.0.0.1",upstreamPort);upstream=b
+                pump(c,b);pump(b,c)
+            }
+        },"mqtt-proxy-accept").apply{isDaemon=true;start()}
+    }
+    override fun close(){runCatching{listener.close()};runCatching{client?.close()};runCatching{upstream?.close()}}
+}
 private class Fixture(private val dir:File,private val port:Int):AutoCloseable{
     private var process:Process?=null
     private val bin=System.getenv("MOSQUITTO_BIN") ?: "mosquitto"
@@ -61,10 +90,23 @@ fun main(args:Array<String>){
         link.connect();link.publish(MqttPublication(t.availability,"online"))
         Thread.sleep(60_000);return
     }
+    val retryAttempts=AtomicInteger()
+    val offline=MqttSupervisor({topics},{true},{
+        retryAttempts.incrementAndGet();throw MqttFailure("broker_unreachable")
+    },{emptyMap()},{MqttOutcome()},{})
+    try{
+        offline.start()
+        await("first offline attempt"){retryAttempts.get()==1}
+        repeat(10){offline.stateChanged();Thread.sleep(20)}
+        check(retryAttempts.get()==1) // telemetry events must not defeat the reconnect backoff
+        offline.networkAvailable()
+        await("network event interrupts reconnect backoff",1000){retryAttempts.get()>=2}
+        println("PASS network event accelerates reconnect; telemetry does not defeat backoff")
+    }finally{offline.close()}
     val dir=java.nio.file.Files.createTempDirectory("opk-broker-test").toFile()
     val port=ServerSocket(0).use{it.localPort}
     val endpoint=AtomicReference("tcp://127.0.0.1:$port")
-    val actual=AtomicBoolean(false);val desired=AtomicBoolean(false);val bright=AtomicInteger(70)
+    val actual=AtomicBoolean(false);val desired=AtomicBoolean(false);val bright=AtomicInteger(70);val battery=AtomicInteger(75)
     val reloads=AtomicInteger();val fail=AtomicBoolean(false);val calls=AtomicInteger();val resolves=AtomicInteger()
     val enabled=AtomicBoolean(true);val paused=AtomicBoolean(false);val exits=AtomicInteger();val enters=AtomicInteger();val adaptive=AtomicBoolean(false)
     val mode=AtomicReference("Panel")
@@ -74,7 +116,7 @@ fun main(args:Array<String>){
     },{
         mapOf("screen_on" to actual.get().toString(),"desired_on" to desired.get().toString(),
             "display_state" to if(actual.get())"on" else "off","brightness" to bright.get().toString(),
-            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to "75","charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString(),"auto_brightness" to adaptive.get().toString(),"auto_brightness_actual" to adaptive.get().toString())
+            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to battery.get().toString(),"charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString(),"auto_brightness" to adaptive.get().toString(),"auto_brightness_actual" to adaptive.get().toString())
     },{cmd->
         calls.incrementAndGet()
         if(paused.get() && !allowedWhilePaused(cmd.action))MqttOutcome("kiosk_paused") else when(cmd.action){
@@ -100,6 +142,33 @@ fun main(args:Array<String>){
                 supervisor=worker().also{it.start()}
                 await("retained commands and discovery"){ha.get("screen/state")=="ON" && ha.get("brightness/state")=="37" &&
                     ha.value(topics.availability)=="online" && topics.discoveries().all{ha.value(it.topic)==it.payload}}
+                val versionTopic=topics.root+"/version/state"
+                check(ha.count(versionTopic)==1) // one complete state after retained replay, not one per command
+                val initialVersionCount=ha.count(versionTopic)
+                val initialBrightCount=ha.count(topics.root+"/brightness/state")
+                val stateTopics=topics.state(emptyMap(),"none").map{it.topic}
+                val initialStateCount=stateTopics.sumOf{ha.count(it)}
+                val latencies=mutableListOf<Long>()
+                for(level in 40..59){
+                    val start=System.nanoTime()
+                    ha.send(topics.brightSet,level.toString())
+                    val deadline=start+4_000_000_000
+                    while(ha.get("brightness/state")!=level.toString() && System.nanoTime()<deadline)Thread.sleep(5)
+                    check(ha.get("brightness/state")==level.toString())
+                    latencies.add((System.nanoTime()-start)/1_000_000)
+                }
+                check(ha.count(versionTopic)==initialVersionCount)
+                await("twenty brightness publications"){ha.count(topics.root+"/brightness/state")>=initialBrightCount+20}
+                check(ha.count(topics.root+"/brightness/state")==initialBrightCount+20)
+                check(stateTopics.sumOf{ha.count(it)}==initialStateCount+20)
+                // Unchanged topics (version/battery/etc.) must not be republished on commands.
+                check(ha.count(topics.root+"/battery/state")==1)
+                val sorted=latencies.sorted()
+                println("PASS 20 brightness commands: one changed publication each; host round-trip p50=${sorted[9]}ms p95=${sorted[18]}ms")
+                battery.set(74);supervisor!!.stateChanged()
+                await("event-driven local telemetry"){ha.get("battery/state")=="74"}
+                ha.send(topics.brightSet,"37");await("restore fixture brightness"){ha.get("brightness/state")=="37"}
+                println("PASS local state event wakes MQTT telemetry; full retained state preserved")
                 val probeCount=ha.count(topics.availability); val commandCount=calls.get()
                 check(MqttDiagnostics.probe(BrokerConnection(endpoint.get(),USER,PASS.toCharArray()))=="connected")
                 check(MqttDiagnostics.probe(BrokerConnection(endpoint.get(),USER,"wrong".toCharArray()))=="authentication_failed")
@@ -152,6 +221,7 @@ fun main(args:Array<String>){
                 val discovery=topics.discoveries().first().topic;val count=ha.count(discovery)
                 ha.send(topics.birth,"online",false)
                 await("birth discovery"){ha.count(discovery)>count}
+                check(ha.count(versionTopic)>initialVersionCount)
                 println("PASS HA birth republishes discovery and states")
                 // Kill an actual linked child without sending DISCONNECT.
                 val childTopics=MqttTopics("d".repeat(32),"0.3.0")
@@ -169,6 +239,17 @@ fun main(args:Array<String>){
                 await("offline retained replay"){ha.get("screen/state")=="OFF" && ha.get("brightness/state")=="63" && ha.value(topics.availability)=="online"}
                 println("PASS graceful offline and reconnect retained updates")
             }
+            // No TCP FIN or RST reaches the tablet; the MQTT keepalive must detect silence.
+            StallProxy(port).use{proxy->
+                val probeTopics=MqttTopics("e".repeat(32),"1.0.0")
+                MqttLink(probeTopics,BrokerConnection(proxy.uri,USER,PASS.toCharArray())).use{link->
+                    link.connect()
+                    proxy.stalled.set(true)
+                    val start=System.nanoTime()
+                    await("silent TCP keepalive failure",30_000){!link.connected}
+                    println("PASS half-open TCP link detected by 10s keepalive; host elapsed_ms=${(System.nanoTime()-start)/1_000_000}")
+                }
+            }
             // Real broker restart and endpoint relocation. Resolver callback returns a new address,
             // analogous to reconnect after HA IP change; Android NSD itself is not exercised here.
             val before=resolves.get();broker.stop()
@@ -182,5 +263,5 @@ fun main(args:Array<String>){
             supervisor!!.close();await("stop"){supervisor!!.phase=="disabled"}
         }
     }finally{supervisor?.close();dir.deleteRecursively()}
-    println("12 live Mosquitto groups passed (host-only, no Android/HA)")
+    println("16 MQTT test groups passed (host-only, including live Mosquitto, no Android/HA)")
 }

@@ -41,6 +41,13 @@ class MainActivity:Activity(){
     private var photoDraft:List<String> = emptyList()
     private var photoSelectionChanged:(()->Unit)?=null
     private var lockAuthPending=false
+    private var lastShowWhenLocked:Boolean?=null
+    private var dashboardDeferred=false
+    private fun applyLockSurface(show:Boolean){
+        if(lastShowWhenLocked==show)return
+        setShowWhenLocked(show)
+        lastShowWhenLocked=show
+    }
     private val keyguard get()=getSystemService(KeyguardManager::class.java)
     val lockedDisplayAllowed get()=allowLockedDisplay(config.showOverLock,config.controlActive,config.configured,config.managed,config.desiredMode,config.photoPackage,settingsOpen || leaving)
     val localSlideshowVisible get()=slideshow?.visible==true
@@ -48,7 +55,11 @@ class MainActivity:Activity(){
         if(!::config.isInitialized || !::root.isInitialized || leaving)return
         val locked=keyguard.isKeyguardLocked
         if(locked && settings!=null && config.setupComplete)closeSettings()
-        setShowWhenLocked(lockedDisplayAllowed || (wakingUntil!=0L && owner && !keyguard.isDeviceSecure && config.controlActive && !settingsOpen))
+        applyLockSurface(lockedDisplayAllowed || (wakingUntil!=0L && owner && !keyguard.isDeviceSecure && config.controlActive && !settingsOpen))
+        if(dashboardDeferred && isInForeground && actualOn && config.controlActive &&
+            config.desiredMode==DisplayMode.PANEL && !settingsOpen && config.dashboardConfigured && (!locked || lockedDisplayAllowed)){
+            loadDashboard()
+        }
         val photos=isInForeground && config.controlActive && config.desiredMode==DisplayMode.PHOTOS && config.photoPackage==LOCAL_PHOTOS && actualOn && !settingsOpen && (!locked || lockedDisplayAllowed)
         if(photos){
             if(slideshow==null)slideshow=LocalSlideshow(this,root,slideshowWorker)
@@ -87,13 +98,14 @@ class MainActivity:Activity(){
     private var lastTouchAt=SystemClock.elapsedRealtime()
     private val dashboardCare=DashboardCare()
     private var careStep=0
+    private var lastShiftAt=SystemClock.elapsedRealtime()
     private var checkGeneration=0
     private fun careAllowed()=DashboardCare.allowed(
         config.desiredMode==DisplayMode.PANEL,isInForeground,actualOn,dashboardReady,
         settingsOpen,config.controlActive && !leaving,SystemClock.elapsedRealtime()-lastTouchAt
     )
     private fun resetCare(){
-        checkGeneration++;dashboardCare.reset();careStep=0
+        checkGeneration++;dashboardCare.reset();careStep=0;lastShiftAt=SystemClock.elapsedRealtime()
         web?.let{it.translationX=0f;it.translationY=0f}
     }
     private val careTick=object:Runnable{
@@ -101,10 +113,14 @@ class MainActivity:Activity(){
             try{
                 val view=web
                 if(view==null || !careAllowed()){resetCare();return}
+                val now=SystemClock.elapsedRealtime()
                 if(config.pixelShift){
-                    val (x,y)=DashboardCare.shift(++careStep)
-                    view.translationX=dp(x).toFloat();view.translationY=dp(y).toFloat()
-                }else{view.translationX=0f;view.translationY=0f}
+                    if(now-lastShiftAt>=60_000){
+                        val (x,y)=DashboardCare.shift(++careStep)
+                        view.translationX=dp(x).toFloat();view.translationY=dp(y).toFloat()
+                        lastShiftAt=now
+                    }
+                }else{view.translationX=0f;view.translationY=0f;lastShiftAt=now}
                 if(!config.dashboardWatchdog){dashboardCare.reset();return}
                 val generation=++checkGeneration
                 // Read only HA's explicitly reported connection state; unknown DOM/API versions do nothing.
@@ -116,7 +132,7 @@ class MainActivity:Activity(){
                         reloadDashboard()
                     }
                 }
-            }finally{if(!leaving)handler.postDelayed(this,60_000)}
+            }finally{if(!leaving)handler.postDelayed(this,30_000)}
         }
     }
     private var lastTap=0L
@@ -158,11 +174,14 @@ class MainActivity:Activity(){
         overlay.addView(retryButton)
         root.addView(overlay,FrameLayout.LayoutParams(-1,-1))
         syncDisplaySurface();immersive()
-        if(config.configured) { if(config.dashboardConfigured)loadDashboard() else showPhotoReady() }
+        if(config.configured){
+            if(config.dashboardConfigured && config.desiredMode==DisplayMode.PANEL)loadDashboard()
+            else {dashboardDeferred=config.dashboardConfigured;showPhotoReady()}
+        }
         else if(config.setupComplete)showMessage("Configuration needs attention. Tap top-right five times or hold for 2 seconds to unlock settings.")
         else {showMessage("Set up Office Panel Kiosk");showSettings(first=true)}
         applyBrightness()
-        handler.postDelayed(careTick,60_000)
+        handler.postDelayed(careTick,30_000)
         KioskService.instance?.attach(this)
         if(KioskService.instance?.consumeWake()==true) prepareWake()
     }
@@ -227,7 +246,7 @@ class MainActivity:Activity(){
         statusView?.text=permissionText()
         refreshPermissionCards?.invoke()
     }
-    override fun onWindowFocusChanged(hasFocus:Boolean){ super.onWindowFocusChanged(hasFocus); if(hasFocus){syncDisplaySurface();immersive()} }
+    override fun onWindowFocusChanged(hasFocus:Boolean){ super.onWindowFocusChanged(hasFocus); if(hasFocus){syncDisplaySurface();immersive()};KioskService.instance?.telemetryChanged() }
     @Suppress("DEPRECATION") private fun immersive(){
         val show=config.paused || startup.blocksControl || settings!=null
         if(show){
@@ -284,7 +303,7 @@ class MainActivity:Activity(){
             runCatching { startForegroundService(Intent(this,KioskService::class.java)) }.onFailure { SafeLog.add("Unable to start receiver") }
         }
     }
-    fun cancelWake(){wakingUntil=0;setTurnScreenOn(false);setShowWhenLocked(lockedDisplayAllowed)}
+    fun cancelWake(){wakingUntil=0;setTurnScreenOn(false);applyLockSurface(lockedDisplayAllowed)}
     fun expireWakeRequest(){if(wakingUntil!=0L && SystemClock.elapsedRealtime()>=wakingUntil)cancelWake()}
     fun expireSettings(){
         if(settings!=null && config.setupComplete && !savePending && !maintenanceActive)closeSettings()
@@ -295,7 +314,7 @@ class MainActivity:Activity(){
         if(!config.configured || !config.controlActive || startup.blocksControl) return
         wakingUntil=SystemClock.elapsedRealtime()+5000
         setTurnScreenOn(true)
-        if(lockedDisplayAllowed || (owner && !keyguard.isDeviceSecure)) setShowWhenLocked(true)
+        if(lockedDisplayAllowed || (owner && !keyguard.isDeviceSecure)) applyLockSurface(true)
         pinDialog?.dismiss();sensitiveDialog?.dismiss();closeSettings(); immersive()
     }
     fun applyBrightness(){ window.attributes=window.attributes.apply { screenBrightness=if(config.paused || config.autoBrightness || Settings.System.canWrite(this@MainActivity))WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else (config.brightness.coerceAtLeast(1)/100f) } }
@@ -358,12 +377,14 @@ class MainActivity:Activity(){
                 val wasLoading=recovery.phase==DashboardPhase.LOADING
                 dashboardLoaded=false
                 val id=recovery.started(url)
+                KioskService.instance?.telemetryChanged()
                 if(!wasLoading)scheduleTimeout(id)
             }
             override fun onPageFinished(view:WebView,url:String?){
                 if(view!==web || leaving || url==null || !allowed(url) || !recovery.canFinish(url) || view.url!=url)return
                 val allowedOrigin=origin ?: return
                 recovery.ready(url,allowedOrigin);dashboardLoaded=true
+                KioskService.instance?.telemetryChanged()
                 clearLoadCallbacks()
                 rendererHealthyAt=SystemClock.elapsedRealtime()
                 overlay.visibility=View.GONE
@@ -374,7 +395,9 @@ class MainActivity:Activity(){
             }
             override fun doUpdateVisitedHistory(view:WebView,url:String?,isReload:Boolean){
                 if(view!==web || leaving || url==null || url!=view.url || isReload)return
+                val before=recovery.phase
                 origin?.let{recovery.historyUpdated(url,it)}
+                if(before!=recovery.phase)KioskService.instance?.telemetryChanged()
             }
             override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){
                 if(view===web && request.isForMainFrame && recovery.phase==DashboardPhase.LOADING)failLoad("Main page unavailable")
@@ -434,11 +457,13 @@ class MainActivity:Activity(){
     }
     private fun loadDashboard(){
         if(!config.configured || !config.dashboardConfigured || leaving)return
+        dashboardDeferred=false
         resetCare()
         clearLoadCallbacks()
         origin=Origin.parse(config.url)
         dashboardLoaded=false
         val id=recovery.begin()
+        KioskService.instance?.telemetryChanged()
         showMessage("Connecting to Home Assistant")
         try {
             if(web==null)createWeb()
@@ -463,6 +488,7 @@ class MainActivity:Activity(){
     private fun failLoad(reason:String,minimumDelay:Long=0){
         val delay=recovery.fail() ?: return
         dashboardLoaded=false;clearLoadCallbacks()
+        KioskService.instance?.telemetryChanged()
         runCatching{web?.stopLoading()}
         SafeLog.add(reason)
         refreshingWhileOff=false
@@ -471,7 +497,7 @@ class MainActivity:Activity(){
         scheduleRetry(maxOf(delay,minimumDelay))
     }
     fun networkAvailable(){
-        if(recovery.phase==DashboardPhase.RETRY && actualOn)scheduleRetry(1500)
+        if(recovery.phase==DashboardPhase.RETRY && actualOn)scheduleRetry(300)
     }
     fun reloadDashboard(whileOff:Boolean=false):Boolean{
         if(!config.configured || !config.dashboardConfigured || leaving || recovery.phase==DashboardPhase.LOADING)return false
@@ -625,7 +651,7 @@ class MainActivity:Activity(){
         val released=getSystemService(ActivityManager::class.java).lockTaskModeState==ActivityManager.LOCK_TASK_MODE_NONE
         if(released && isInForeground && !(owner && config.managed)){
             if(!keyguard.isKeyguardLocked)runCatching{startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
-            setShowWhenLocked(false);finish()
+            applyLockSurface(false);finish()
         }else leaving=false
         return released
     }
@@ -1050,8 +1076,9 @@ class MainActivity:Activity(){
                         CookieFlush.request()
                         web?.let{root.removeView(it);runCatching{it.stopLoading();it.destroy()}};web=null
                         recovery.invalidate();recovery.resetBackoff()
-                        if(config.dashboardConfigured)loadDashboard() else showPhotoReady()
-                    }else if(config.dashboardConfigured && !dashboardLoaded)reloadDashboard(!actualOn)
+                        if(config.dashboardConfigured && config.desiredMode==DisplayMode.PANEL)loadDashboard()
+                        else {dashboardDeferred=config.dashboardConfigured;showPhotoReady()}
+                    }else if(config.dashboardConfigured && !dashboardLoaded && config.desiredMode==DisplayMode.PANEL)reloadDashboard(!actualOn)
                     else if(!config.dashboardConfigured)showPhotoReady()
                     // Rebuild from committed values without closing maintenance or requesting mode restore.
                     val page=scroll.selectedPage;val offset=scroll.scrollOffset()

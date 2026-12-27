@@ -123,6 +123,7 @@ class KioskService:Service(),ApiActions {
             val now=SystemClock.elapsedRealtime()
             if(i.action==Intent.ACTION_POWER_CONNECTED){
                 policy.powerConnected(now)
+                mqtt?.stateChanged()
                 if(config.mqttSettings.enabled){
                     powerSync.charger(now)
                     mqtt?.reconfigure()
@@ -169,6 +170,7 @@ class KioskService:Service(),ApiActions {
                 SafeLog.add("Display ${if(actual)"ON" else "OFF"}; desired=${policy.desiredOn}; hold=$screenHoldActive; kiosk restore armed")
             }
             MainActivity.current?.applyScreenState(actual,policy.desiredOn)
+            mqtt?.stateChanged()
         }
     }
     private val tick=object:Runnable{
@@ -379,6 +381,7 @@ class KioskService:Service(),ApiActions {
             }}
         ).also{it.start()}
     }
+    fun telemetryChanged(){mqtt?.stateChanged()}
     fun touched(){policy.touch(SystemClock.elapsedRealtime(),actualOn)}
     fun attach(a:MainActivity){a.applyScreenState(actualOn,policy.desiredOn)}
     private fun releaseWakePulse(){runCatching{wakePulse?.let{if(it.isHeld)it.release()}};wakePulse=null}
@@ -497,7 +500,9 @@ class KioskService:Service(),ApiActions {
         catch(_:Exception){"activity_launch_failed"}
     }
     private fun updateMode(now:Long){
+        val previousMode=lastMode
         lastMode=observeMode()
+        if(previousMode!=lastMode)mqtt?.stateChanged()
         if(!config.controlActive || (bootRestorePending && !config.desired)){wakeRestore.cancel();modePending=false;modeVerifyUntil=0;return}
         if(lastMode.mode==config.desiredMode.wire){
             if(bootRestorePending)SafeLog.add("Boot kiosk foreground confirmed; elapsed_ms=${now-bootRestoreStarted}; uptime_ms=$now")

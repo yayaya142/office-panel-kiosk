@@ -1,4 +1,4 @@
-# Testing — 0.9.1 — 2026-12-27
+# Testing — 1.0.0 — 2026-12-27
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
@@ -123,7 +123,12 @@ User reported Panel visible over secure lock on older Samsung; remaining cases b
 - Choose multiple images in built-in frame, save and switch HA mode. Confirm slideshow advances and remains visible above lock; revoke image access and verify graceful failure. External Fotoo remains deferred until unlock.
 - Reboot with secure lock; unlock once, verify saved credentials, URI access, mode and pause. Repeat on both Samsung tablets.
 
-## 0.9.1 first-unlock startup (NOT TESTED physically)
+## 0.9.1 first-unlock startup (PARTIAL USER CONFIRMATION)
+User reported startup much better after 0.9.1; exact time and remaining scenarios were not measured.
 - With saved HA ON and kiosk active, reboot, enter PIN once and time to visible Panel (do not turn screen off/on a second time). Repeat with delayed Wi-Fi and built-in frame, and on both tablets.
 - Confirm no forced wake on saved OFF, no launch while paused/maintenance, no secure unlock bypass, and HA retained OFF/ON still wins.
 - Logs record boot broadcast uptime, launch requests and foreground confirmation; separate Android broadcast latency from app restore time.
+
+## 1.0.0 performance and reconnect
+- Host real Mosquitto: assert one changed publication per brightness change, one full state after retained replay, full HA birth rediscovery, local event-driven telemetry, capped retry/backoff with network wake, half-open TCP failure detection, broker restart, LWT and all existing command safety. Record mock round-trip timing; not physical wake latency.
+- Physical NOT TESTED: compare boot after first PIN unlock, twenty HA screen/brightness/mode changes, overnight MQTT availability, Wi-Fi/broker outage, local Photos startup, lock-screen auth and HA session persistence; check logs and Android battery/CPU.

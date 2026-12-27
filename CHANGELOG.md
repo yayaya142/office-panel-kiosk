@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 — 2026-12-27
+- First major release: 10s MQTT keepalive, 1–30s reconnect backoff, fast preferred HA discovery and immediate local-state telemetry.
+- Bounded acknowledged QoS 1 batches and delta-only command status; preserve complete initial/HA birth/periodic state, LWT and all entity IDs.
+- Defer unnecessary WebView creation in Photos, reduce no-op window updates, faster safe dashboard recovery checks.
+- Build 23; 0.9.1 startup improvement user-confirmed; 1.0.0 physical performance acceptance pending.
+
 ## 0.9.1 — 2026-12-27
 - Faster kiosk after first unlock: launch already-lit own surface on boot broadcast, immediate service restore, independent MQTT connection, bounded ten-attempt startup retries with shorter first retry.
 - Preserve secure lock, saved/HA OFF, pause and permissions; add boot elapsed diagnostics.

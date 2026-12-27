@@ -5,7 +5,9 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 
 ## P0 — Usability and reliable device control
 
-- [ ] **OPK-018 (0.9.1): Slow first-unlock startup.** User reported 0.9.0 auto-restored on second screen wake, delayed first startup. New boot broadcast fast path (already lit own surface, saved ON, permission), immediate event-driven restore, bounded ten-attempt boot retries and nonblocking retained MODE during boot. Verify time from first PIN unlock to visible kiosk and MQTT ready, with Wi-Fi normal/delayed and saved OFF/paused cases. Export logs if slow; Android broadcast latency remains outside app control.
+- [ ] **OPK-019 (1.0.0): Performance and keepalive hardening.** Shorter keepalive/backoff, delta-only acknowledged state batches, preferred NSD fast path, immediate telemetry and lazy first Panel WebView in Photos. Host tests verify state traffic, silent TCP failure and recovery; measure physical HA command-to-screen response, startup, overnight connectivity, Wi-Fi/broker restart, and compare Android battery/CPU behavior. No ownership/permission/credential changes. User reported 0.9.1 boot works much better.
+
+- [ ] **OPK-018 (0.9.1): Slow first-unlock startup.** User reported 0.9.0 auto-restored on second screen wake, delayed first startup; subsequently reported 0.9.1 works much better. New boot broadcast fast path (already lit own surface, saved ON, permission), immediate event-driven restore, bounded ten-attempt boot retries and nonblocking retained MODE during boot. Verify time from first PIN unlock to visible kiosk and MQTT ready, with Wi-Fi normal/delayed and saved OFF/paused cases. Export logs if slow; Android broadcast latency remains outside app control.
 
 - [ ] **OPK-017 (0.9.0): Optional lock-screen display.** Panel and built-in local slideshow above secure Android keyguard; settings require Android unlock. Verify with PIN on both tablets: HA ON/OFF, mode switches, Exit/Enter, settings auth cancellation, restart (first manual unlock), external photo app deferral, and persistence of selected photos/session. User confirmed Panel over secure lock on older Samsung with 0.9.0; other cases remain unverified. Visible dashboard remains interactive; no claim that local-only access alone guarantees security.
 
@@ -26,7 +28,7 @@ Current physical trial: user installed 0.5.0 and reported initial Home Assistant
 
 - [ ] **OPK-002: Complete wireless APK update acceptance.**
   - User reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
-  - Publish exact signed asset `OfficePanelKiosk-0.9.1.apk` under stable tag `v0.9.1` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
+  - Publish exact signed asset `OfficePanelKiosk-1.0.0.apk` under stable tag `v1.0.0` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
   - Test older 0.5.x -> 0.6.0 stable release over Wi-Fi without cable/uninstall. 0.5.2 is available for in-place cable installation if the older updater is not ready. Verify versionCode, same signer, settings, MQTT ID and retained HA session. Capture actionable status on no release, permission denied, invalid asset, network/digest/installer failure.
 
 ## P1 — HA session and dashboard behavior
