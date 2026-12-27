@@ -25,9 +25,28 @@ class BootReceiver:BroadcastReceiver(){
         val c=Config(context)
         if(c.receiverNeeded){
             SafeLog.initialize(context)
-            SafeLog.add("Boot/package replacement: receiver start requested; paused=${c.paused}")
+            SafeLog.add("Boot/package replacement: receiver start requested; paused=${c.paused}; uptime_ms=${SystemClock.elapsedRealtime()}")
             runCatching{context.startForegroundService(Intent(context,KioskService::class.java).setAction(KioskService.RESTORE_AFTER_BOOT))}
                 .onFailure{SafeLog.add("Boot receiver start blocked by Android")}
+            // The boot broadcast is post-first-unlock; never move credentials to Direct Boot storage.
+            // Start only our own already-lit kiosk surface, independently of MQTT/receiver initialization.
+            val keyguard=context.getSystemService(KeyguardManager::class.java)
+            val pm=context.getSystemService(PowerManager::class.java)
+            val display=context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            val maintenance=MainActivity.current?.maintenanceActive==true
+            val canShow=modeMayLaunch(keyguard.isKeyguardLocked,
+                allowLockedDisplay(c.showOverLock,c.controlActive,c.configured,c.managed,c.desiredMode,c.photoPackage,maintenance))
+            if(intent.action==Intent.ACTION_BOOT_COMPLETED &&
+                ownDisplay(c.desiredMode,c.photoPackage) && c.modeError(c.desiredMode)==null &&
+                !(c.managed && c.desiredMode==DisplayMode.PHOTOS) &&
+                MainActivity.current?.isInForeground!=true &&
+                Settings.canDrawOverlays(context) &&
+                bootMayShow(c.controlActive,c.configured,c.desired,pm.isInteractive && display?.state==Display.STATE_ON,canShow,maintenance,false)){
+                runCatching{
+                    context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    SafeLog.add("Boot fast foreground launch requested; uptime_ms=${SystemClock.elapsedRealtime()}")
+                }.onFailure{SafeLog.add("Boot fast foreground launch blocked; receiver retries")}
+            }
         }
     }
 }
@@ -43,6 +62,7 @@ class KioskService:Service(),ApiActions {
     private var modePending=false
     private var bootRestorePending=false
     private var bootUnlockAttempted=false
+    private var bootRestoreStarted=0L
     private val wakeRestore=WakeRestore()
     private var modeError="none"
     private var modeVerifyUntil=0L
@@ -110,7 +130,14 @@ class KioskService:Service(),ApiActions {
                 }
             }
             observeActual(now)
-            if(i.action==Intent.ACTION_USER_PRESENT && config.controlActive){requestModeRestore();SafeLog.add("User unlocked; restoring kiosk")}
+            if(i.action==Intent.ACTION_USER_PRESENT && config.controlActive){
+                requestModeRestore()
+                SafeLog.add("User unlocked; restoring kiosk; uptime_ms=$now")
+            }else if(i.action==Intent.ACTION_SCREEN_ON && config.controlActive){
+                // SCREEN_ON can arrive before DisplayManager reports STATE_ON.
+                // Kick independently of the previous sampled display value.
+                requestModeRestore()
+            }
         }
     }
     private val networkCallback=object:ConnectivityManager.NetworkCallback(){
@@ -168,7 +195,7 @@ class KioskService:Service(),ApiActions {
 
                 }
             } catch(_:Exception){SafeLog.add("Control watchdog recovered from an error")}
-            finally{if(active)main.postDelayed(this,if(lastActual)1000 else 2000)}
+            finally{if(active)main.postDelayed(this,if(bootRestorePending && lastActual && (modePending || wakeRestore.pending || modeVerifyUntil!=0L))250 else if(lastActual)1000 else 2000)}
         }
     }
     override fun onCreate(){
@@ -212,10 +239,12 @@ class KioskService:Service(),ApiActions {
         if(config.httpEnabled && !isListening && SystemClock.elapsedRealtime()>=nextServerAttempt)ensureServer()
         if(i?.action==RESTORE_AFTER_BOOT || i==null){
             if(config.controlActive && config.configured){
-                bootRestorePending=true;bootUnlockAttempted=false
+                bootRestorePending=true;bootUnlockAttempted=false;bootRestoreStarted=SystemClock.elapsedRealtime()
                 if(config.desired)requestModeRestore()
                 else {modePending=false;wakeRestore.cancel()}
-                SafeLog.add("Automatic kiosk restore armed; target_on=${config.desired}; mqtt=${config.mqttSettings.enabled}")
+                SafeLog.add("Automatic kiosk restore armed; target_on=${config.desired}; mqtt=${config.mqttSettings.enabled}; actual_on=$actualOn; uptime_ms=$bootRestoreStarted")
+                // Start display restoration now, not after connection/discovery/retained replay.
+                kickRestore()
                 if(shouldRestoreAfterBoot(config.controlActive,config.configured,config.desired,actualOn,config.mqttSettings.enabled))
                     runCatching{testWorker.execute{runCatching{screen(true)}}}
             }
@@ -418,11 +447,28 @@ class KioskService:Service(),ApiActions {
         if(config.mqttSettings.enabled){powerSync.charger(SystemClock.elapsedRealtime());mqtt?.reconfigure()}
         if(Settings.System.canWrite(this))brightnessError=DeviceBrightness.applyMode(this,config.autoBrightness,config.brightness) ?: "none"
     }
-    fun requestModeRestore(){if(config.controlActive){modePending=true;wakeRestore.request()}}
+    private val restoreKick=Runnable{
+        if(active)runCatching{
+            val now=SystemClock.elapsedRealtime()
+            observeActual(now)
+            updateMode(now)
+        }.onFailure{SafeLog.add("Immediate kiosk restore deferred; watchdog will retry")}
+    }
+    private fun kickRestore(){
+        main.removeCallbacks(restoreKick)
+        main.post(restoreKick)
+    }
+    fun requestModeRestore(){
+        if(config.controlActive){
+            modePending=true
+            wakeRestore.request(bootRestorePending)
+            kickRestore()
+        }
+    }
     private fun updateBootUnlock(){
         if(!bootRestorePending || bootUnlockAttempted)return
         val keyguard=getSystemService(KeyguardManager::class.java)
-        if(shouldDismissBootKeyguard(config.controlActive,config.desired,actualOn,keyguard.isKeyguardLocked,keyguard.isDeviceSecure,
+        if(!modeCanLaunch() && shouldDismissBootKeyguard(config.controlActive,config.desired,actualOn,keyguard.isKeyguardLocked,keyguard.isDeviceSecure,
                 !config.mqttSettings.enabled || syncedGeneration==powerSync.generation,
                 MainActivity.current?.maintenanceActive==true || gate.testActive || gate.commandActive)){
             bootUnlockAttempted=true
@@ -447,13 +493,14 @@ class KioskService:Service(),ApiActions {
             DisplayMode.PANEL->Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             DisplayMode.PHOTOS->if(config.photoPackage==LOCAL_PHOTOS)Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP) else PhotoApps.launch(this,config.photoPackage) ?: return "photo_app_missing"
         }
-        return try{startActivity(intent);modeVerifyUntil=SystemClock.elapsedRealtime()+4000;null}
+        return try{startActivity(intent);modeVerifyUntil=SystemClock.elapsedRealtime()+wakeRestore.verifyMs;null}
         catch(_:Exception){"activity_launch_failed"}
     }
     private fun updateMode(now:Long){
         lastMode=observeMode()
         if(!config.controlActive || (bootRestorePending && !config.desired)){wakeRestore.cancel();modePending=false;modeVerifyUntil=0;return}
         if(lastMode.mode==config.desiredMode.wire){
+            if(bootRestorePending)SafeLog.add("Boot kiosk foreground confirmed; elapsed_ms=${now-bootRestoreStarted}; uptime_ms=$now")
             modeError="none";modeVerifyUntil=0;modePending=false;wakeRestore.cancel();bootRestorePending=false
             return
         }
@@ -464,25 +511,38 @@ class KioskService:Service(),ApiActions {
         }
         val unlocked=modeCanLaunch()
         val maintenance=MainActivity.current?.maintenanceActive==true
-        if(modePending && config.controlActive && config.configured && actualOn && unlocked && !maintenance && !gate.commandActive && !gate.testActive){
+        val busy=gate.commandActive || gate.testActive
+        val eligible=if(bootRestorePending)bootMayShow(config.controlActive,config.configured,config.desired,actualOn,unlocked,maintenance,busy)
+            else config.controlActive && config.configured && actualOn && unlocked && !maintenance && !busy
+        if(modePending && eligible){
             modePending=false
-            if(!wakeRestore.pending)wakeRestore.request()
+            if(!wakeRestore.pending)wakeRestore.request(bootRestorePending)
         }
-        if(wakeRestore.ready(now,config.controlActive && config.configured,actualOn,unlocked,maintenance,gate.commandActive || gate.testActive || modeVerifyUntil!=0L)){
+        if(eligible && wakeRestore.ready(now,config.controlActive && config.configured,actualOn,unlocked,maintenance,busy || modeVerifyUntil!=0L)){
             val error=launchMode()
             wakeRestore.tried(now)
             modeError=error ?: "none"
-            SafeLog.add("Kiosk restore attempt ${wakeRestore.attempts}: ${error ?: "launch requested"}")
+            SafeLog.add("Kiosk restore attempt ${wakeRestore.attempts}: ${error ?: "launch requested"}; boot=$bootRestorePending; uptime_ms=$now")
             // If the permission/configuration is missing, don't repeatedly steal focus.
             if(error in listOf("background_launch_permission_required","dashboard_not_configured","photo_app_missing","managed_mode_not_supported") ||
                 (config.desiredMode==DisplayMode.PHOTOS && config.photoPackage!=LOCAL_PHOTOS && !modeObserver.allowed()))wakeRestore.cancel()
+        }
+        if(bootRestorePending && eligible && !wakeRestore.pending && !modePending && modeVerifyUntil==0L){
+            SafeLog.add("Boot kiosk restore ended without foreground confirmation; elapsed_ms=${now-bootRestoreStarted}; reason=$modeError")
+            bootRestorePending=false
         }
     }
     private fun mode(target:DisplayMode):ApiReply{
         val result=ui{
             conflict(true)?.let{return@ui it}
             config.modeError(target)?.let{modeError=it;return@ui it}
+            val changed=config.desiredMode!=target
             if(!config.persistMode(target))return@ui "persistence_failed"
+            if(bootRestorePending){
+                if(changed){modeVerifyUntil=0;requestModeRestore()}
+                else if(!wakeRestore.pending && modeVerifyUntil==0L && config.desired)requestModeRestore()
+                return@ui "boot_restore_queued"
+            }
             wakeRestore.cancel();modeVerifyUntil=0
             if(!actualOn || !modeCanLaunch()){
                 requestModeRestore();modeError=if(!actualOn)"screen_off_deferred" else "keyguard_locked";return@ui modeError
@@ -491,6 +551,7 @@ class KioskService:Service(),ApiActions {
             modeError=launchMode() ?: "none"
             modeError
         }
+        if(result=="boot_restore_queued")return ApiReply(202,"{}")
         if(result!="none")return errorReply(409,result)
         val until=SystemClock.elapsedRealtime()+4000
         while(active && SystemClock.elapsedRealtime()<until){
@@ -557,14 +618,18 @@ class KioskService:Service(),ApiActions {
                 if(!config.controlActive && !(test && gate.testActive))return@ui "control_disabled"
                 if(!test && !config.persistDesired(on))return@ui "persistence_failed"
                 observeActual(SystemClock.elapsedRealtime())
-                if(!test){policy.command(on);if(on){bootRestorePending=false;requestModeRestore()}}
+                if(!test){
+                    policy.command(on)
+                    if(on)requestModeRestore()
+                    else if(bootRestorePending){wakeRestore.cancel();modePending=false;modeVerifyUntil=0}
+                }
                 if(!on){releaseDisplayHold();wakeSurfaceUntil=0;releaseWakePulse()}
                 if(!on && !dpm.isAdminActive(admin))return@ui "device_admin_required"
                 MainActivity.current?.applyScreenState(actualOn,policy.desiredOn)
                 if(confirmed(on)){
                     if(on && !test){
                         val keyguard=getSystemService(KeyguardManager::class.java)
-                        if(keyguard.isKeyguardLocked && !keyguard.isDeviceSecure){
+                        if(!modeCanLaunch() && keyguard.isKeyguardLocked && !keyguard.isDeviceSecure){
                             SafeLog.add("Display already on; requesting non-secure keyguard dismissal")
                             launchWakeSurface(false)
                         }
@@ -604,7 +669,7 @@ class KioskService:Service(),ApiActions {
                 if(!achieved)body.put("error","screen_transition_not_confirmed")
                 ApiReply(if(achieved)200 else 503,body.toString())
             }
-        }finally{gate.endCommand()}
+        }finally{gate.endCommand();if(active && !test)kickRestore()}
     }
     /** Device-local test, not tied to the Activity worker or a dialog lifetime. */
     fun testScreen():Boolean{

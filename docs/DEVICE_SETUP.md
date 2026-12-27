@@ -1,10 +1,10 @@
-# Device setup — 0.9.0 (SM-T290, Android 11, no Device Owner)
+# Device setup — 0.9.1 (SM-T290, Android 11, no Device Owner)
 No factory reset, accounts removed, device owner provisioning, launcher replacement, Tasker/HA Companion/Fotoo modification or tablet connection performed. Apply only with user's approval. For first trial leave existing apps installed and keep ordinary HOME. No kiosk lock in this mode; Home/Recents/notification shade are available. If previous install was managed, release it before trying multi-mode (do not provision it just for this trial).
 
 ## Before trial
 Record current launcher, secure-lock settings, system brightness/adaptive setting, screen timeout, existing Samsung sleep list and Fotoo keep-screen-on behavior. Record the existing MQTT ID if installed. Don't run existing Tasker automation that issues conflicting screen/app commands during tests; temporarily pause those profiles only if you approve. Keep Tasker and Companion installed.
 
-1. Install same-signature 0.9.0 over the previous release, without uninstalling. From ADB use `adb -s <approved-serial> install -r OfficePanelKiosk-0.9.0.apk`; or directly open APK in a trusted file manager. Grant Install unknown apps to that installer only if prompted; optionally revoke after install. ADB USB debugging authorization is optional, only needed for ADB test/install.
+1. Install same-signature 0.9.1 over the previous release, without uninstalling. From ADB use `adb -s <approved-serial> install -r OfficePanelKiosk-0.9.1.apk`; or directly open APK in a trusted file manager. Grant Install unknown apps to that installer only if prompted; optionally revoke after install. ADB USB debugging authorization is optional, only needed for ADB test/install.
 2. Launch kiosk. If existing configured, dashboard/login should still be present (not tested on Android); 5 fast upper-right taps, enter PIN. Notification also opens protected settings. Initial setup asks for dashboard URL and PIN.
 3. Name Office Panel or Photo Frame, choose installed photo app (e.g. Fotoo) from launchable apps, enable MQTT, broker host blank for unique HA NSD or manual private hostname, dedicated username/password, port 1883; save. Both credentials blank keeps existing. Set Fotoo to keep screen awake/continue slideshow on launch as supported by Fotoo itself. The app cannot force another app to keep its window awake or start its internal slideshow beyond opening its normal launcher.
 4. Grant permissions below via settings links. Check the protected status panel. Avoid granting Device Owner or changing default launcher. The Android screen lock is a separate choice; a secure PIN/pattern/password after lockNow or reboot cannot be bypassed. If accepting unattended operation, manually set a nonsecure/no keyguard *only after deciding security implications*, verify wake behavior. No OS lock setting is changed by this app in non-owner mode.
@@ -54,3 +54,6 @@ Permissions shows per-permission status and a Grant permission button. In HA sel
 
 ## Optional secure Android lock screen
 Set a PIN/password in Android settings manually. Enable Security → Show kiosk over Android lock screen, save and resume. Test the Panel or the built-in selected-image photo frame. External photo apps still require unlock. After a restart unlock once. Settings require Android authentication, and Exit must reveal the lock screen when still locked.
+
+## 0.9.1 first-unlock startup
+After reboot enter Android PIN once, leave the screen lit, and wait for automatic kiosk foreground. Grant existing Screen wake & app switching and exclude the kiosk app from Samsung sleeping/deep sleeping apps manually if needed. No automatic permission changes. Test HA saved ON and OFF independently; the dashboard may render before MQTT connects. Export logs for boot broadcast and foreground confirmation timings if slow.

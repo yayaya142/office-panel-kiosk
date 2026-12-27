@@ -3,7 +3,7 @@
 Repository: https://github.com/yayaya142/office-panel-kiosk
 
 ## Release status
-0.9.0 is a signed validation candidate (versionCode 21). No real SM-T290 or Android emulator acceptance test was completed; see [TESTING](TESTING.md). A compatibility rollback APK uses versionCode 6. The next ordinary upgrade must be at least versionCode 22 (higher if a recovery build reserved that code).
+0.9.1 is a signed validation candidate (versionCode 22). No real SM-T290 or Android emulator acceptance test for this build was completed; see [TESTING](TESTING.md). A compatibility rollback APK uses versionCode 6. The next ordinary upgrade must be at least versionCode 23 (higher if a recovery build reserved that code).
 
 GitHub Releases is the distribution path. 0.5.0 includes the in-app updater; publishing a valid non-draft, non-prerelease GitHub Release is still necessary. The repository is public; no token is embedded in the APK.
 
@@ -28,7 +28,7 @@ For rollback/recovery see [RECOVERY](RECOVERY.md).
 
 ## First publication
 1. The repository must have an initial commit. Push the reviewed source without private keys, credentials or APKs.
-2. Open https://github.com/yayaya142/office-panel-kiosk/releases/new; tag v0.9.0, release title 0.9.0, attach the signed OfficePanelKiosk-0.9.0.apk. Do not mark draft/prerelease if you want the stable updater to see it. Label the release as a validation candidate and include the test scope and its SHA-256.
+2. Open https://github.com/yayaya142/office-panel-kiosk/releases/new; tag v0.9.1, release title 0.9.1, attach the signed OfficePanelKiosk-0.9.1.apk. Do not mark draft/prerelease if you want the stable updater to see it. Label the release as a validation candidate and include the test scope and its SHA-256.
 3. Confirm the latest-release API returns the expected uploaded asset with its SHA-256 digest: https://api.github.com/repos/yayaya142/office-panel-kiosk/releases/latest
 4. For the next version (e.g. 0.8.1), raise versionCode to at least 21, rebuild with the same signer, create a new immutable stable tag and asset. Do not replace an existing version asset.
 

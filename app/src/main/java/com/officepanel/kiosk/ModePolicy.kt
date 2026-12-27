@@ -90,11 +90,20 @@ internal class WakeRestore(private val maxAttempts:Int=3){
     var pending=false;private set
     var attempts=0;private set
     private var nextAt=0L
-    fun request(){pending=true;attempts=0;nextAt=0}
-    fun cancel(){pending=false;attempts=0;nextAt=0}
+    private var boot=false
+    private val limit get()=if(boot)10 else maxAttempts
+    // Android may accept startActivity while its startup UI still owns the foreground.
+    // Fast first retry, widening intervals during boot only; ordinary wake stays unchanged.
+    val verifyMs get()=if(boot)2000L else 4000L
+    fun request(boot:Boolean=false){pending=true;attempts=0;nextAt=0;this.boot=boot}
+    fun cancel(){pending=false;attempts=0;nextAt=0;boot=false}
     fun ready(now:Long,active:Boolean,interactive:Boolean,unlocked:Boolean,maintenance:Boolean,busy:Boolean)=
-        pending && active && interactive && unlocked && !maintenance && !busy && attempts<maxAttempts && now>=nextAt
-    fun tried(now:Long){attempts++;nextAt=now+4000;if(attempts>=maxAttempts)pending=false}
+        pending && active && interactive && unlocked && !maintenance && !busy && attempts<limit && now>=nextAt
+    fun tried(now:Long){
+        attempts++
+        nextAt=now+(if(boot)when(attempts){1->2000L;2->3000L;3->4000L;4->5000L;else->8000L} else 4000L)
+        if(attempts>=limit)pending=false
+    }
 }
 
 /** Hold an already lit, confirmed kiosk surface only; never override OFF, pause, settings or the test. */
@@ -127,3 +136,7 @@ internal fun ownDisplay(mode:DisplayMode,photo:String)=mode==DisplayMode.PANEL |
 internal fun allowLockedDisplay(enabled:Boolean,active:Boolean,configured:Boolean,managed:Boolean,mode:DisplayMode,photo:String,maintenance:Boolean)=
     enabled && active && configured && !managed && ownDisplay(mode,photo) && !maintenance
 internal fun modeMayLaunch(locked:Boolean,allowOwnAboveLock:Boolean)=!locked || allowOwnAboveLock
+
+/** Startup UI can render from saved config immediately; it never changes screen power. */
+internal fun bootMayShow(active:Boolean,configured:Boolean,desiredOn:Boolean,interactive:Boolean,mayShowAboveLock:Boolean,maintenance:Boolean,busy:Boolean)=
+    active && configured && desiredOn && interactive && mayShowAboveLock && !maintenance && !busy

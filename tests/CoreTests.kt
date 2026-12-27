@@ -426,5 +426,29 @@ fun main(){
         check(!SettingsValidation.valid(d.copy(localPhotos=List(201){"content://photo/$it"})))
         check(SettingsValidation.valid(d.copy(photoPackage="org.external.photos")))
     }
+    checkCase("boot recovery first retry after two seconds, bounded ten attempts and cancellation"){
+        val r=WakeRestore()
+        r.request(true)
+        check(r.verifyMs==2000L)
+        var now=0L
+        val delays=listOf(2000L,3000L,4000L,5000L,8000L,8000L,8000L,8000L,8000L)
+        delays.forEach{delay->
+            check(r.ready(now,true,true,true,false,false))
+            r.tried(now)
+            check(!r.ready(now+delay-1,true,true,true,false,false))
+            now+=delay
+        }
+        check(r.attempts==9 && r.ready(now,true,true,true,false,false))
+        r.tried(now);check(!r.pending)
+        r.request(true);check(!r.ready(now,true,true,false,false,false))
+        check(!r.ready(now,true,true,true,true,false));check(!r.ready(now,true,true,true,false,true))
+        r.cancel();check(!r.pending)
+        r.request();check(r.verifyMs==4000L)
+    }
+    checkCase("fast boot foreground is independent of MQTT but gated by saved ON, screen and lock"){
+        for(active in listOf(false,true))for(configured in listOf(false,true))for(on in listOf(false,true))
+        for(interactive in listOf(false,true))for(mayShow in listOf(false,true))for(maintenance in listOf(false,true))for(busy in listOf(false,true))
+            check(bootMayShow(active,configured,on,interactive,mayShow,maintenance,busy)==(active && configured && on && interactive && mayShow && !maintenance && !busy))
+    }
     println("$count test groups passed")
 }

@@ -1,4 +1,4 @@
-# Testing — 0.9.0 — 2026-12-27
+# Testing — 0.9.1 — 2026-12-27
 Validation candidate. Maintainer did not access a physical tablet, HA instance, user's broker, install, reset, accounts or permissions. User-provided 0.6.2 SM-P610 logs show successful auto/manual MQTT login while kiosk paused; no live receiver/HA integration evidence. Host-only tests below; no real Android runtime evidence. See test-results/ logs.
 
 | Check | Environment | Result |
@@ -117,7 +117,13 @@ Record device/firmware, APK SHA, date, permission settings, mode/target and actu
 
 Stop trial and recover if display cannot be woken, keyguard blocks unattended mode, service disappears, user changes other settings unexpectedly, or unique ID collision. Do not reset or change launcher. If permissions are denied, report failure/unknown; do not automatically grant or use accessibility/root.
 
-## 0.9.0 physical lock-screen acceptance (NOT TESTED)
+## 0.9.0 physical lock-screen acceptance (PARTIAL USER CONFIRMATION)
+User reported Panel visible over secure lock on older Samsung; remaining cases below not yet verified.
 - Enable an Android PIN and opt in. After first unlock, lock with HA OFF, wake with HA ON; Panel visible but Android still locked. Corner settings request unlock; cancel and verify no settings. Remote Exit returns lock screen, Enter restores.
 - Choose multiple images in built-in frame, save and switch HA mode. Confirm slideshow advances and remains visible above lock; revoke image access and verify graceful failure. External Fotoo remains deferred until unlock.
 - Reboot with secure lock; unlock once, verify saved credentials, URI access, mode and pause. Repeat on both Samsung tablets.
+
+## 0.9.1 first-unlock startup (NOT TESTED physically)
+- With saved HA ON and kiosk active, reboot, enter PIN once and time to visible Panel (do not turn screen off/on a second time). Repeat with delayed Wi-Fi and built-in frame, and on both tablets.
+- Confirm no forced wake on saved OFF, no launch while paused/maintenance, no secure unlock bypass, and HA retained OFF/ON still wins.
+- Logs record boot broadcast uptime, launch requests and foreground confirmation; separate Android broadcast latency from app restore time.

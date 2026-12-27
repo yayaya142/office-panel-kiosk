@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 — 2026-12-27
+- Faster kiosk after first unlock: launch already-lit own surface on boot broadcast, immediate service restore, independent MQTT connection, bounded ten-attempt startup retries with shorter first retry.
+- Preserve secure lock, saved/HA OFF, pause and permissions; add boot elapsed diagnostics.
+- Build 22; user confirmed 0.9.0 lock-screen display on older Samsung, reported delayed first boot. Physical startup timing pending.
+
 ## 0.9.0 — 2026-12-27
 - Optional lock-screen kiosk surface for Panel and built-in local photo slideshow; Android unlock required for settings. Secure device password is not bypassed.
 - Read-only selected-image slideshow, 15 seconds per image, existing external app mode preserved (requires unlock).
