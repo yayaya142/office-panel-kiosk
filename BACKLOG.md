@@ -1,9 +1,16 @@
 # Office Panel Kiosk — Backlog
 
-Last updated: 2026-12-27
-Current release: 1.0.2 (build 25). Physical acceptance of the optional secure-lock guard, upgrade behavior and reliability remains open. Historical issues below describe generic regression cases.
+Last updated: 2026-12-28
+Current release: 1.0.2 (build 25). Partial external Photos field acceptance recorded; other secure-lock guard, upgrade and reliability acceptance remains open. Historical issues below describe generic regression cases.
 
-- [ ] **OPK-021 (1.0.2): External lock-screen Photos.** With Android PIN retained and a compatible external photo app, run five OFF → Photos → ON cycles, then Home (actual no longer Photos), locked Panel → Photos, charger reconnect, reboot with first manual unlock. Observe actual mode/reason/error, no new settings permissions or secure unlock. Physical acceptance pending.
+- [ ] **OPK-021 (1.0.2): External lock-screen Photos — partial field acceptance.** Anonymized operator report based on HA history; not independently reproduced by the maintainer.
+  - [x] Five OFF → Photos → ON cycles: 5/5, screen ON and actual Photos within approximately three seconds; transient `mode:screen_off_deferred` clears to `none`.
+  - [ ] Leaving Photos: actual became unknown while screen remained ON after manual interaction; explicit Home action not verified.
+  - [ ] Panel → Photos while securely locked: not yet tested.
+  - [x] Brief charger reconnect: Photos confirmed after short connect/disconnect pulses.
+  - [ ] Sustained charging / overnight operation: pending.
+  - [x] Reboot followed by first Android PIN unlock: operator reported working.
+  - [ ] Remaining negative and security cases: unsupported external app, Usage Access revoked, no false Photos, settings stay protected.
 
 - [ ] **OPK-020 (1.0.1): Secure-lock input protection.** Verify opt-in locked Panel blocks touch, keyboard and accessibility navigation; tap opens Android authentication, cancel stays locked; after unlock fresh gestures work; default-off upgrade, Photos and MQTT unchanged. Physical testing pending.
 

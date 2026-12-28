@@ -1,5 +1,5 @@
 # Testing — 1.0.2 — 2026-12-28
-Validation candidate. Host-only automated tests do not prove physical Android or Home Assistant behavior. No physical tablet or deployed broker was accessed by the maintainer.
+Validation candidate. Host-only automated tests do not prove physical Android or Home Assistant behavior. No physical tablet or deployed broker was accessed by the maintainer; anonymized operator-reported partial field acceptance is recorded below.
 
 | Check | Environment | Result |
 |---|---|---|
@@ -7,7 +7,8 @@ Validation candidate. Host-only automated tests do not prove physical Android or
 | Core automated tests (57 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
 | MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (17 groups, including mock pause and exit with real broker) |
 | API30 emulator 1280x800 | Prior environment unable to boot (no /dev/kvm) | NOT TESTED; no emulated Android behavior verified |
-| Actual HA integration, TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, foreground launch/UsageEvents, brightness, physical screen | Android/HA | NOT TESTED |
+| Actual external Photos launch, wake and mode/error telemetry | Android/HA operator report | PARTIAL FIELD PASS; see 1.0.2 acceptance below |
+| TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, general foreground launch/UsageEvents, brightness and other physical cases | Android/HA | NOT TESTED by maintainer |
 | All real tablet checks below | Android 11 test tablet | NOT TESTED (no timings) |
 
 Core tests are not Android screen transitions; MQTT test exercises real transport and broker with synthetic credentials/adapter, not real Wi-Fi or HA. Changed endpoint = 127.0.0.1 -> 127.0.0.2, not DHCP/mDNS. Boot, charger broadcast, Doze and Samsung process survival remain unproven. No claims of 8h or 24h reliability.
@@ -139,4 +140,17 @@ Field testing reported startup much better after 0.9.1; exact time and remaining
 
 ## 1.0.2 external Photos acceptance
 - Host: exhaustive launch gating, external UsageEvents lifecycle/reason policy, five simulated transitions, Home/other resumed, access denied, error recovery and existing Panel/boot guards. Live broker mock: deferred error clears on independent later confirmation and stays cleared when leaving Photos. Not actual Android UsageEvents timing.
-- Physical NOT TESTED: keep secure PIN, select compatible external app, grant existing Usage Access and background switching. OFF → Photos → ON five times; verify visible photos, actual Photos and reason/error none. Press Home (actual must stop reporting Photos); switch Panel → Photos while locked; plug in charger and verify retained target; reboot, enter PIN once, verify restored mode. Test app without lock-screen support, and permission revocation; no false Photos, no settings above lock, no secure unlock bypass.
+- Partial field acceptance (operator-reported, based on HA history; not independently reproduced). Android secure PIN retained. No raw logs, private timestamps, package identifiers or configuration published.
+
+| Scenario | Result | Evidence / remaining work |
+|---|---|---|
+| OFF → Photos → ON | PASS, 5/5 | Screen ON and actual Photos within approximately three seconds, including different OFF durations. One cycle manually interrupted only after Photos was confirmed. |
+| Deferred mode error | PASS | Transient `mode:screen_off_deferred` cleared to `none` after each wake. |
+| Leave Photos | PARTIAL | Actual changed to unknown with screen ON after manual interaction; explicit Home not verified. |
+| Panel → Photos while locked | NOT TESTED | Test without dismissing secure keyguard. |
+| Brief charger reconnect | PASS | Photos confirmed after short connect/disconnect pulses; sustained charging not tested. |
+| Reboot and first PIN unlock | PASS (operator report) | Successful restore reported; no timing measurements. |
+| Overnight charging/availability | NOT TESTED | Pending extended soak. |
+| Unsupported app, Usage Access revoked, secure settings gate | NOT TESTED | Verify no false Photos and no settings/keyguard bypass. |
+
+A transient screen-off-deferred mode error is expected when a mode command precedes wake; only successful observed mode confirmation should clear it. Preserve existing Panel and secure-lock behavior.

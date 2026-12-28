@@ -3,7 +3,7 @@
 Repository: https://github.com/yayaya142/office-panel-kiosk
 
 ## Release status
-1.0.2 is a signed validation candidate (versionCode 25) for the external lock-screen Photos fix. No real legacy Android tablet or Android emulator acceptance test for this build was completed; see [TESTING](TESTING.md). A compatibility rollback APK uses versionCode 6. The next ordinary upgrade must be at least versionCode 26 (higher if a recovery build reserved that code).
+1.0.2 is a signed validation candidate (versionCode 25) for the external lock-screen Photos fix. Partial physical field acceptance was subsequently reported by the operator; the maintainer did not independently run Android device/emulator acceptance. See [TESTING](TESTING.md). A compatibility rollback APK uses versionCode 6. The next ordinary upgrade must be at least versionCode 26 (higher if a recovery build reserved that code).
 
 GitHub Releases is the distribution path. 0.5.0 includes the in-app updater; publishing a valid non-draft, non-prerelease GitHub Release is still necessary. The repository is public; no token is embedded in the APK.
 

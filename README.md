@@ -2,7 +2,7 @@
 
 One Android APK for Office Panel and Photo Frame; HA decides, MQTT executes. Panel = the configured dashboard WebView, Photos = an installed, user-selected Android app (e.g. Fotoo) or the built-in selected-image slideshow. English UI. No ads, cloud account, household policy, Tasker dependency or Google Photos client. Package com.officepanel.kiosk; minSdk 28, target 36. First target Android 11 test tablet, Device Admin only; **do not make this app HOME or Device Owner** for the trial.
 
-**External photo mode lock-screen fix; physical acceptance of 1.0.2 remains pending.** Existing settings, PIN and Panel security behavior are preserved. Android does not permit guaranteed background launch or unattended secure-lock-screen dismissal; an off-screen mode request is saved and launched upon wake/unlock rather than waking the screen. See DEVICE_SETUP and TESTING.
+**External photo mode lock-screen fix; partial physical acceptance of 1.0.2 reported.** Five wake cycles and reboot after first PIN unlock passed in operator-reported HA tests; locked Panel-to-Photos, explicit Home exit and sustained charging remain open. Existing settings, PIN and Panel security behavior are preserved. Android does not permit guaranteed background launch or unattended secure-lock-screen dismissal; an off-screen mode request is saved and launched upon wake/unlock rather than waking the screen. See DEVICE_SETUP and TESTING.
 
 ## Build and reproduce
 Follow [AGENTS.md](AGENTS.md) and the release documentation check on every version. The check validates version metadata; review feature descriptions and instructions manually. GitHub release and source synchronization are separate steps.
