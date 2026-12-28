@@ -86,7 +86,7 @@ BootReceiver requests service after BOOT_COMPLETED (credential-encrypted storage
 When disabled, no listening socket; no HTTP response. See MQTT.md for remote command errors. No real addresses, credentials or tokens are stored here.
 
 ## 0.4.0 fields
-brightness is the saved target; brightness_actual is a string with manual setting readback or None. actual_mode, desired_mode, mode_reason, mode_error and power_error have the same semantics as MQTT.md. No third-party mode claim while screen off/locked. Legacy manual grace counter is informational in Photos/unknown; automatic OFF is disabled in those modes. Daily reload scheduling is removed; use HA. MQTT screen actual combines screen_on and display_state, including unknown.
+brightness is the saved target; brightness_actual is a string with manual setting readback or None. actual_mode, desired_mode, mode_reason, mode_error and power_error have the same semantics as MQTT.md. No third-party mode claim while screen off. Starting in 1.0.2 a selected external photo app may be confirmed while locked, only by foreground UsageEvents evidence as described in MQTT.md. Legacy manual grace counter is informational in Photos/unknown; automatic OFF is disabled in those modes. Daily reload scheduling is removed; use HA. MQTT screen actual combines screen_on and display_state, including unknown.
 
 0.7.2 adds kiosk_paused and auto_brightness boolean status. MQTT stays online while paused; manual brightness unknown in adaptive mode.
 

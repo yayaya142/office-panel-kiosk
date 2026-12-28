@@ -180,7 +180,9 @@ class MqttSupervisor(
                 if(!active(epoch))continue
                 var sent=emptyMap<String,String>()
                 fun publishState(force:Boolean=false){
-                    val state=t.state(snapshot(),lastError)
+                    val values=snapshot()
+                    lastError=t.recoveredCommandError(values,lastError)
+                    val state=t.state(values,lastError)
                     session.publishAll(state.filter{force || sent[it.topic]!=it.payload})
                     sent=state.associate{it.topic to it.payload}
                 }

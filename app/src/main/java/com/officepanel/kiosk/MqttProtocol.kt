@@ -77,13 +77,17 @@ class MqttTopics(val id:String,val version:String,val deviceName:String="Office 
         reloadSet->if(!retained && payload=="PRESS")MqttCommand(MqttAction.RELOAD,payload,false)else null
         else->null
     }
+    fun recoveredCommandError(values:Map<String,String>,error:String):String {
+        val recovered=values["actual_mode"]==values["desired_mode"] && values["actual_mode"] in listOf("Panel","Photos") &&
+            (values["mode_error"]==null || values["mode_error"]=="none")
+        return if(recovered && error in listOf("mode:screen_off_deferred","mode:keyguard_locked","mode:activity_not_confirmed","mode:usage_access_required"))"none" else error
+    }
     fun state(values:Map<String,String>,error:String):List<MqttPublication>{
         val actual=when{values["screen_on"]=="true" && values["display_state"]=="on"->"ON";values["screen_on"]=="false" && values["display_state"]=="off"->"OFF";else->"None"}
         fun value(k:String)=values[k] ?: "None"
         fun bool(k:String)=when(values[k]){"true"->"ON";"false"->"OFF";else->"None"}
         val modeError=values["mode_error"]?.takeIf{it!="none"}
-        val recoveredMode=values["actual_mode"]==values["desired_mode"] && values["actual_mode"] in listOf("Panel","Photos")
-        val commandError=if(recoveredMode && modeError==null && error in listOf("mode:screen_off_deferred","mode:keyguard_locked","mode:activity_not_confirmed"))"none" else error
+        val commandError=recoveredCommandError(values,error)
         val errors=listOfNotNull(commandError.takeIf{it!="none"},modeError?.let{"mode:$it"},
             values["brightness_error"]?.takeIf{it!="none"}?.let{"brightness:$it"},
             values["power_error"]?.takeIf{it!="none"}?.let{"power:$it"}).distinct()

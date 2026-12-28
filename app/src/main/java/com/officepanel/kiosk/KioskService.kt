@@ -479,8 +479,13 @@ class KioskService:Service(),ApiActions {
             launchWakeSurface(false)
         }
     }
-    private fun modeCanLaunch():Boolean=modeMayLaunch(getSystemService(KeyguardManager::class.java).isKeyguardLocked,
-        allowLockedDisplay(config.showOverLock,config.controlActive,config.configured,config.managed,config.desiredMode,config.photoPackage,MainActivity.current?.maintenanceActive==true))
+    private fun modeCanLaunch():Boolean{
+        val locked=getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val maintenance=MainActivity.current?.maintenanceActive==true
+        return modeMayLaunch(locked,
+            allowLockedDisplay(config.showOverLock,config.controlActive,config.configured,config.managed,config.desiredMode,config.photoPackage,maintenance),
+            externalPhotoLaunchAllowed(config.controlActive,config.configured,config.managed,config.desiredMode,config.photoPackage,maintenance,getSystemService(UserManager::class.java).isUserUnlocked))
+    }
     private fun observeMode():ModeObservation=modeObserver.observe(actualOn,config.photoPackage)
     private fun launchMode():String?{
         if(!config.controlActive)return "control_disabled"
@@ -506,7 +511,9 @@ class KioskService:Service(),ApiActions {
         if(!config.controlActive || (bootRestorePending && !config.desired)){wakeRestore.cancel();modePending=false;modeVerifyUntil=0;return}
         if(lastMode.mode==config.desiredMode.wire){
             if(bootRestorePending)SafeLog.add("Boot kiosk foreground confirmed; elapsed_ms=${now-bootRestoreStarted}; uptime_ms=$now")
+            val recovered=modeError!="none"
             modeError="none";modeVerifyUntil=0;modePending=false;wakeRestore.cancel();bootRestorePending=false
+            if(recovered)mqtt?.stateChanged()
             return
         }
         if(modeVerifyUntil!=0L && now>=modeVerifyUntil){
@@ -560,7 +567,7 @@ class KioskService:Service(),ApiActions {
         if(result!="none")return errorReply(409,result)
         val until=SystemClock.elapsedRealtime()+4000
         while(active && SystemClock.elapsedRealtime()<until){
-            if(ui{observeMode().mode==target.wire})return ui{modeError="none";modeVerifyUntil=0;ApiReply(200,"{}")}
+            if(ui{observeMode().mode==target.wire})return ui{modeError="none";modeVerifyUntil=0;mqtt?.stateChanged();ApiReply(200,"{}")}
             if(ui{!actualOn})break
             Thread.sleep(150)
         }

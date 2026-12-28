@@ -1,7 +1,9 @@
 # Office Panel Kiosk — Backlog
 
 Last updated: 2026-12-27
-Current release: 1.0.1 (build 24). Physical acceptance of the optional secure-lock guard, upgrade behavior and reliability remains open. Historical issues below describe generic regression cases.
+Current release: 1.0.2 (build 25). Physical acceptance of the optional secure-lock guard, upgrade behavior and reliability remains open. Historical issues below describe generic regression cases.
+
+- [ ] **OPK-021 (1.0.2): External lock-screen Photos.** With Android PIN retained and a compatible external photo app, run five OFF → Photos → ON cycles, then Home (actual no longer Photos), locked Panel → Photos, charger reconnect, reboot with first manual unlock. Observe actual mode/reason/error, no new settings permissions or secure unlock. Physical acceptance pending.
 
 - [ ] **OPK-020 (1.0.1): Secure-lock input protection.** Verify opt-in locked Panel blocks touch, keyboard and accessibility navigation; tap opens Android authentication, cancel stays locked; after unlock fresh gestures work; default-off upgrade, Photos and MQTT unchanged. Physical testing pending.
 
@@ -30,7 +32,7 @@ Current release: 1.0.1 (build 24). Physical acceptance of the optional secure-lo
 
 - [ ] **OPK-002: Complete wireless APK update acceptance.**
   - Field testing reported unsupported release tag; verified GitHub release tag was 0.5.4 without the mandatory v prefix. APK digest matched the signed build. 0.5.3 introduced first-setup update access.
-  - Publish exact signed asset `OfficePanelKiosk-1.0.1.apk` under stable tag `v1.0.1` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
+  - Publish exact signed asset `OfficePanelKiosk-1.0.2.apk` under stable tag `v1.0.2` with GitHub SHA-256 digest. Do not distribute the private signing key, credentials, real HA URL or device IDs. Public source sync is separate from release-asset publication.
   - Test older 0.5.x -> 0.6.0 stable release over Wi-Fi without cable/uninstall. 0.5.2 is available for in-place cable installation if the older updater is not ready. Verify versionCode, same signer, settings, MQTT ID and retained HA session. Capture actionable status on no release, permission denied, invalid asset, network/digest/installer failure.
 
 ## P1 — HA session and dashboard behavior

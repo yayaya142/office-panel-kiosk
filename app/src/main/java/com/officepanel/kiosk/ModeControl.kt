@@ -12,8 +12,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import kotlin.math.roundToInt
 
-data class ModeObservation(val mode:String,val reason:String="none")
-
 /** Only query launchable apps, never arbitrary intents or unrestricted package visibility. */
 object PhotoApps{
     @Suppress("DEPRECATION")
@@ -30,8 +28,9 @@ object PhotoApps{
 class ModeObserver(private val context:Context){
     private val usage=context.getSystemService(UsageStatsManager::class.java)
     private var cursor=0L
-    private var resumed:String?=null
-    private var eventTime=0L
+    private val foreground=UsageForeground()
+    private var lastLocked:Boolean?=null
+    private var refreshOnWake=true
     private var lastPoll=0L
     fun allowed():Boolean{
         val ops=context.getSystemService(AppOpsManager::class.java)
@@ -39,36 +38,34 @@ class ModeObserver(private val context:Context){
         return runCatching{ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,Process.myUid(),context.packageName)==AppOpsManager.MODE_ALLOWED}.getOrDefault(false)
     }
     fun observe(screenOn:Boolean,photo:String):ModeObservation{
-        if(!screenOn)return ModeObservation("unknown","screen_off")
+        if(!screenOn){refreshOnWake=true;return ModeObservation("unknown","screen_off")}
         val locked=context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val a=MainActivity.current
         if(a?.isInForeground==true && a.hasWindowFocus() && !a.settingsOpen && (!locked || a.lockedDisplayAllowed)){
             if(a.localSlideshowVisible)return ModeObservation("Photos")
             if(a.config.desiredMode==DisplayMode.PANEL && a.config.dashboardConfigured)return ModeObservation("Panel")
         }
-        if(locked)return ModeObservation("unknown","keyguard_locked")
-        if(!allowed()){cursor=0;resumed=null;return ModeObservation("unknown","usage_access_required")}
+        if(locked && !externalPhotoSelected(photo))return ModeObservation("unknown","keyguard_locked")
+        if(!allowed()){cursor=0;foreground.reset();return ModeObservation("unknown","usage_access_required")}
         val now=System.currentTimeMillis()
         val mono=SystemClock.elapsedRealtime()
-        if(cursor==0L || now<cursor || mono-lastPoll>=500){
-            if(now<cursor){cursor=0;resumed=null;eventTime=0}
+        if(cursor==0L || now<cursor || refreshOnWake || lastLocked!=locked || mono-lastPoll>=500){
+            if(now<cursor){cursor=0;foreground.reset()}
             try{
                 val events=usage.queryEvents(if(cursor==0L)now-86_400_000 else (cursor-1000).coerceAtLeast(0),now)
-                    ?:return ModeObservation("unknown","usage_events_unavailable")
+                    ?:run{cursor=0;foreground.reset();return ModeObservation("unknown","usage_events_unavailable")}
                 val e=UsageEvents.Event()
                 while(events.hasNextEvent()){
                     events.getNextEvent(e)
-                    if(e.timeStamp<eventTime)continue
                     when(e.eventType){
-                        UsageEvents.Event.ACTIVITY_RESUMED->{resumed=e.packageName;eventTime=e.timeStamp}
-                        UsageEvents.Event.ACTIVITY_PAUSED,UsageEvents.Event.ACTIVITY_STOPPED->if(resumed==e.packageName){resumed=null;eventTime=e.timeStamp}
+                        UsageEvents.Event.ACTIVITY_RESUMED->foreground.event(e.timeStamp,e.packageName,true)
+                        UsageEvents.Event.ACTIVITY_PAUSED,UsageEvents.Event.ACTIVITY_STOPPED->foreground.event(e.timeStamp,e.packageName,false)
                     }
                 }
-                cursor=now;lastPoll=mono
-            }catch(_:Exception){cursor=0;resumed=null;return ModeObservation("unknown","usage_events_unavailable")}
+                cursor=now;lastPoll=mono;lastLocked=locked;refreshOnWake=false
+            }catch(_:Exception){cursor=0;foreground.reset();return ModeObservation("unknown","usage_events_unavailable")}
         }
-        return if(photo.isNotEmpty() && resumed==photo)ModeObservation("Photos")
-        else ModeObservation("unknown",if(resumed==null)"foreground_unverified" else "other_app_or_settings")
+        return externalModeObservation(locked,photo,true,true,foreground.resumed)
     }
 }
 /** Global system brightness is a setting, not a physical backlight measurement. */

@@ -135,7 +135,36 @@ const val LOCAL_PHOTOS="com.officepanel.kiosk.local_photos"
 internal fun ownDisplay(mode:DisplayMode,photo:String)=mode==DisplayMode.PANEL || photo==LOCAL_PHOTOS
 internal fun allowLockedDisplay(enabled:Boolean,active:Boolean,configured:Boolean,managed:Boolean,mode:DisplayMode,photo:String,maintenance:Boolean)=
     enabled && active && configured && !managed && ownDisplay(mode,photo) && !maintenance
-internal fun modeMayLaunch(locked:Boolean,allowOwnAboveLock:Boolean)=!locked || allowOwnAboveLock
+/** Third-party apps decide whether their own Activity may appear above the keyguard.
+ * Launch permission is not evidence that the app is visible. */
+internal fun externalPhotoLaunchAllowed(active:Boolean,configured:Boolean,managed:Boolean,mode:DisplayMode,photo:String,maintenance:Boolean,userUnlocked:Boolean)=
+    active && configured && !managed && mode==DisplayMode.PHOTOS && externalPhotoSelected(photo) && !maintenance && userUnlocked
+internal fun externalPhotoSelected(photo:String)=photo.isNotEmpty() && photo!=LOCAL_PHOTOS
+internal fun modeMayLaunch(locked:Boolean,allowOwnAboveLock:Boolean,allowExternalAboveLock:Boolean=false)=
+    !locked || allowOwnAboveLock || allowExternalAboveLock
+
+data class ModeObservation(val mode:String,val reason:String="none")
+
+/** Actual foreground only: never infer Photos from a requested or launched mode. */
+internal fun externalModeObservation(locked:Boolean,photo:String,access:Boolean,eventsAvailable:Boolean,resumed:String?):ModeObservation {
+    if(locked && !externalPhotoSelected(photo))return ModeObservation("unknown","keyguard_locked")
+    if(!access)return ModeObservation("unknown","usage_access_required")
+    if(!eventsAvailable)return ModeObservation("unknown","usage_events_unavailable")
+    if(externalPhotoSelected(photo) && resumed==photo)return ModeObservation("Photos")
+    return ModeObservation("unknown",if(locked)"keyguard_locked" else if(resumed==null)"foreground_unverified" else "other_app_or_settings")
+}
+
+/** Replay lifecycle observations in timestamp order. A pause of another package cannot clear the current one. */
+internal class UsageForeground {
+    var resumed:String?=null;private set
+    private var eventTime=0L
+    fun reset(){resumed=null;eventTime=0}
+    fun event(time:Long,pkg:String?,isResume:Boolean){
+        if(time<eventTime)return
+        if(isResume){resumed=pkg;eventTime=time}
+        else if(resumed==pkg){resumed=null;eventTime=time}
+    }
+}
 
 /** Startup UI can render from saved config immediately; it never changes screen power. */
 internal fun bootMayShow(active:Boolean,configured:Boolean,desiredOn:Boolean,interactive:Boolean,mayShowAboveLock:Boolean,maintenance:Boolean,busy:Boolean)=

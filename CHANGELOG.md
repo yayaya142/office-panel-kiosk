@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 — 2026-12-28
+- Permit bounded launches of the selected external Photos app above keyguard after the first Android unlock; keep Panel, secure keyguard and maintenance rules unchanged.
+- Observe external Photos lifecycle events even while locked; never use the desired mode as evidence. Refresh observation on wake/lock transitions; report missing Usage Access explicitly.
+- Clear stale recoverable MQTT mode errors on actual confirmation. Build 25; physical acceptance pending.
+
 ## 1.0.1 — 2026-12-27
 - Optional secure-lock Panel input protection, off by default; tap requests Android authentication without opening settings.
 - Clarify MQTT TLS/auto-discovery risks without changing existing connections.

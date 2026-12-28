@@ -109,14 +109,15 @@ fun main(args:Array<String>){
     val actual=AtomicBoolean(false);val desired=AtomicBoolean(false);val bright=AtomicInteger(70);val battery=AtomicInteger(75)
     val reloads=AtomicInteger();val fail=AtomicBoolean(false);val calls=AtomicInteger();val resolves=AtomicInteger()
     val enabled=AtomicBoolean(true);val paused=AtomicBoolean(false);val exits=AtomicInteger();val enters=AtomicInteger();val adaptive=AtomicBoolean(false)
-    val mode=AtomicReference("Panel")
+    val mode=AtomicReference("Panel");val modeDesired=AtomicReference("Panel")
+    val deferMode=AtomicBoolean(false);val modeFailure=AtomicReference("none")
     val replay=AtomicReference<List<MqttCommand>>(emptyList())
     fun worker()=MqttSupervisor({topics},{enabled.get()},{
         resolves.incrementAndGet();BrokerConnection(endpoint.get(),USER,PASS.toCharArray())
     },{
         mapOf("screen_on" to actual.get().toString(),"desired_on" to desired.get().toString(),
             "display_state" to if(actual.get())"on" else "off","brightness" to bright.get().toString(),
-            "actual_mode" to mode.get(),"desired_mode" to mode.get(),"battery_percent" to battery.get().toString(),"charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString(),"auto_brightness" to adaptive.get().toString(),"auto_brightness_actual" to adaptive.get().toString())
+            "actual_mode" to mode.get(),"desired_mode" to modeDesired.get(),"mode_error" to modeFailure.get(),"battery_percent" to battery.get().toString(),"charging" to "false","dashboard_state" to "ready","kiosk_paused" to paused.get().toString(),"auto_brightness" to adaptive.get().toString(),"auto_brightness_actual" to adaptive.get().toString())
     },{cmd->
         calls.incrementAndGet()
         if(paused.get() && !allowedWhilePaused(cmd.action))MqttOutcome("kiosk_paused") else when(cmd.action){
@@ -125,7 +126,7 @@ fun main(args:Array<String>){
             MqttAction.ADAPTIVE->{adaptive.set(cmd.value=="ON");MqttOutcome()}
             MqttAction.ENTER->{paused.set(false);enters.incrementAndGet();MqttOutcome()}
             MqttAction.RELOAD->{reloads.incrementAndGet();MqttOutcome()}
-            MqttAction.MODE->{mode.set(cmd.value);MqttOutcome()}
+            MqttAction.MODE->{modeDesired.set(cmd.value);if(deferMode.get()){mode.set("unknown");modeFailure.set("keyguard_locked");MqttOutcome("keyguard_locked")}else{mode.set(cmd.value);modeFailure.set("none");MqttOutcome()}}
             MqttAction.EXIT->{paused.set(true);exits.incrementAndGet();MqttOutcome()}
         }
     },{},afterSync={_,commands->replay.set(commands);if(paused.get())commands.filter{allowedWhilePaused(it.action)}else commands})
@@ -195,6 +196,16 @@ fun main(args:Array<String>){
                 }
                 println("PASS second tablet topic isolation (two real clients)")
 
+                // Model a deferred launch, later independent UsageEvents confirmation, then Home.
+                deferMode.set(true);ha.send(topics.modeSet,"Photos")
+                await("locked mode deferred"){ha.get("mode/state")=="unknown" && ha.get("mode/desired")=="Photos" && ha.get("error/state")=="mode:keyguard_locked"}
+                mode.set("Photos");modeFailure.set("none");supervisor!!.stateChanged()
+                await("actual photos clears error"){ha.get("mode/state")=="Photos" && ha.get("error/state")=="none" && supervisor!!.lastError=="none"}
+                mode.set("unknown");supervisor!!.stateChanged()
+                await("home clears actual without reviving error"){ha.get("mode/state")=="unknown" && ha.get("error/state")=="none"}
+                deferMode.set(false);ha.send(topics.modeSet,"Panel")
+                await("restore fixture panel"){ha.get("mode/state")=="Panel"}
+                println("PASS deferred mode error cleared permanently after later actual confirmation")
                 println("PASS real broker: discovery, retained screen and brightness, retained reload ignored")
                 ha.send(topics.reloadSet,"PRESS",false,0);await("reload"){reloads.get()==1}
                 ha.send(topics.screenSet,"OFF");await("off"){ha.get("screen/state")=="OFF"}
@@ -263,5 +274,5 @@ fun main(args:Array<String>){
             supervisor!!.close();await("stop"){supervisor!!.phase=="disabled"}
         }
     }finally{supervisor?.close();dir.deleteRecursively()}
-    println("16 MQTT test groups passed (host-only, including live Mosquitto, no Android/HA)")
+    println("17 MQTT test groups passed (host-only, including live Mosquitto, no Android/HA)")
 }

@@ -1,11 +1,11 @@
-# Testing — 1.0.1 — 2026-12-27
+# Testing — 1.0.2 — 2026-12-28
 Validation candidate. Host-only automated tests do not prove physical Android or Home Assistant behavior. No physical tablet or deployed broker was accessed by the maintainer.
 
 | Check | Environment | Result |
 |---|---|---|
 | Kotlin compile, APK assemble/sign/verify, same signer as 0.3.0 | Linux, Android SDK 36 | PASS (build/static; not install) |
-| Core automated tests (54 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
-| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (16 groups, including mock pause and exit with real broker) |
+| Core automated tests (57 groups incl. manual launcher classification, startup countdown, PIN guard and local pause predicate; 50 simulated screen cycles, authentication/HTTP, stable identity, mode/screen independence, charger guard & stale generation) | JVM host | PASS |
+| MQTT auth, discovery, retained replay barrier, independent mode/screen, errors, LWT, HA birth, broker restart and changed endpoint, two isolated roots | Real local Mosquitto + JVM mock tablet adapter, no HA | PASS (17 groups, including mock pause and exit with real broker) |
 | API30 emulator 1280x800 | Prior environment unable to boot (no /dev/kvm) | NOT TESTED; no emulated Android behavior verified |
 | Actual HA integration, TLS/mDNS, AndroidKeyStore, update/login preservation, manual permissions, foreground launch/UsageEvents, brightness, physical screen | Android/HA | NOT TESTED |
 | All real tablet checks below | Android 11 test tablet | NOT TESTED (no timings) |
@@ -120,7 +120,7 @@ Stop trial and recover if display cannot be woken, keyguard blocks unattended mo
 ## 0.9.0 physical lock-screen acceptance (PARTIAL FIELD CONFIRMATION)
 Field testing reported Panel visible over secure lock on Android 11 test tablet; remaining cases below not yet verified.
 - Enable an Android PIN and opt in. After first unlock, lock with HA OFF, wake with HA ON; Panel visible but Android still locked. Corner settings request unlock; cancel and verify no settings. Remote Exit returns lock screen, Enter restores.
-- Choose multiple images in built-in frame, save and switch HA mode. Confirm slideshow advances and remains visible above lock; revoke image access and verify graceful failure. External Fotoo remains deferred until unlock.
+- Choose multiple images in built-in frame, save and switch HA mode. Confirm slideshow advances and remains visible above lock; revoke image access and verify graceful failure. Historical 0.9.0 expectation: external apps deferred until unlock; 1.0.2 changes this only for compatible external apps.
 - Reboot with secure lock; unlock once, verify saved credentials, URI access, mode and pause. Repeat on both Samsung tablets.
 
 ## 0.9.1 first-unlock startup (PARTIAL FIELD CONFIRMATION)
@@ -136,3 +136,7 @@ Field testing reported startup much better after 0.9.1; exact time and remaining
 ## 1.0.1 security acceptance
 - Host: exhaustive input guard policy and gesture continuation regression; privacy gate synthetic positive/negative cases.
 - Physical NOT TESTED: update 1.0.0 with existing saved settings and verify unchanged behavior. With secure Android PIN, enable both lock-screen display and input protection; touch/keyboard/accessibility cannot operate HA when locked; tap opens Android authentication; cancel stays protected; unlock then new tap works. Verify screen wake, MQTT, Photos, settings, session retention and no lock bypass.
+
+## 1.0.2 external Photos acceptance
+- Host: exhaustive launch gating, external UsageEvents lifecycle/reason policy, five simulated transitions, Home/other resumed, access denied, error recovery and existing Panel/boot guards. Live broker mock: deferred error clears on independent later confirmation and stays cleared when leaving Photos. Not actual Android UsageEvents timing.
+- Physical NOT TESTED: keep secure PIN, select compatible external app, grant existing Usage Access and background switching. OFF → Photos → ON five times; verify visible photos, actual Photos and reason/error none. Press Home (actual must stop reporting Photos); switch Panel → Photos while locked; plug in charger and verify retained target; reboot, enter PIN once, verify restored mode. Test app without lock-screen support, and permission revocation; no false Photos, no settings above lock, no secure unlock bypass.

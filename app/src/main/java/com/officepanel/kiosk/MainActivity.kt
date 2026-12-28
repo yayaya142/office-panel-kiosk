@@ -1085,7 +1085,7 @@ class MainActivity:Activity(){
         button(p,"Save log file"){saveLogs()}
         p=scroll.page("Security","Choose whether a PIN is needed to access kiosk settings.")
         val showOverLock=toggle(p,"Show kiosk over Android lock screen",config.showOverLock)
-        note(p,"Shows the dashboard or built-in photo frame above Android’s lock screen. Settings require Android unlock. External photo apps may require unlocking. After reboot, unlock Android once.")
+        note(p,"Shows the dashboard or built-in photo frame above Android’s lock screen. Settings require Android unlock. External photo apps can be launched while locked, but only apps that support lock-screen display can appear there. After reboot, unlock Android once.")
         val protectLockedPanel=toggle(p,"Require Android unlock to interact with dashboard",config.protectLockedPanel)
         note(p,"Optional: when a secure Android lock screen is active, the dashboard remains visible but local touch and keyboard input are blocked. Tap to request Android unlock. MQTT remains active. Without this option, anyone holding the device can use the visible dashboard. This is local input protection, not Home Assistant read-only access.")
         val pinEnabled=toggle(p,"Require settings PIN",config.hasPin)

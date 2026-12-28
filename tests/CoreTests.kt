@@ -431,6 +431,53 @@ fun main(){
             check(modeMayLaunch(false,allowed))
         }
     }
+    checkCase("locked external Photos launch preserves own Panel gate, maintenance, managed and first unlock"){
+        for(active in listOf(false,true))for(configured in listOf(false,true))for(managed in listOf(false,true))
+            for(mode in DisplayMode.entries)for(photo in listOf("",LOCAL_PHOTOS,"org.example.photos"))
+                for(maintenance in listOf(false,true))for(unlocked in listOf(false,true)){
+                    val allowed=externalPhotoLaunchAllowed(active,configured,managed,mode,photo,maintenance,unlocked)
+                    check(allowed==(active && configured && !managed && mode==DisplayMode.PHOTOS && photo=="org.example.photos" && !maintenance && unlocked))
+                    check(modeMayLaunch(true,false,allowed)==allowed)
+                    check(modeMayLaunch(true,true,allowed))
+                    check(modeMayLaunch(false,false,allowed))
+                }
+    }
+    checkCase("locked external mode requires observed RESUMED, never requested mode"){
+        val photo="org.example.photos"
+        val home="org.example.home"
+        val f=UsageForeground()
+        fun observed()=externalModeObservation(true,photo,true,true,f.resumed)
+        check(observed()==ModeObservation("unknown","keyguard_locked"))
+        repeat(5){i->
+            val t=(i+1)*100L
+            f.event(t,photo,true);check(observed()==ModeObservation("Photos"))
+            f.event(t+1,home,false);check(observed().mode=="Photos")
+            f.event(t+2,photo,false);check(observed()==ModeObservation("unknown","keyguard_locked"))
+            f.event(t+3,home,true);check(observed().mode=="unknown")
+            f.event(t+4,photo,true);check(observed().mode=="Photos")
+            f.event(t+5,home,true);check(observed().mode=="unknown")
+            f.event(t+4,photo,true);check(observed().mode=="unknown")
+        }
+        f.reset();check(observed().mode=="unknown")
+        check(externalModeObservation(true,photo,false,true,photo).reason=="usage_access_required")
+        check(externalModeObservation(true,photo,true,false,photo).reason=="usage_events_unavailable")
+        check(externalModeObservation(true,LOCAL_PHOTOS,true,true,LOCAL_PHOTOS).reason=="keyguard_locked")
+        check(externalModeObservation(false,photo,true,true,home).reason=="other_app_or_settings")
+    }
+    checkCase("confirmed Photos clears only recoverable mode failures; old error stays cleared on Home"){
+        val t=MqttTopics("a".repeat(32),"1.0.2")
+        val confirmed=mapOf("actual_mode" to "Photos","desired_mode" to "Photos","mode_error" to "none","mode_reason" to "none")
+        val notConfirmed=confirmed+("actual_mode" to "unknown")
+        for(e in listOf("mode:keyguard_locked","mode:screen_off_deferred","mode:activity_not_confirmed","mode:usage_access_required")){
+            check(t.recoveredCommandError(notConfirmed,e)==e)
+            val cleared=t.recoveredCommandError(confirmed,e)
+            check(cleared=="none")
+            check(t.recoveredCommandError(notConfirmed,cleared)=="none")
+            check(t.state(confirmed,e).first{it.topic.endsWith("/error/state")}.payload=="none")
+        }
+        check(t.recoveredCommandError(confirmed,"screen:lock_failed")=="screen:lock_failed")
+        check(t.recoveredCommandError(confirmed+("mode_error" to "keyguard_locked"),"mode:keyguard_locked")=="mode:keyguard_locked")
+    }
     checkCase("built-in photos require selected content URIs with bounded count"){
         val d=SettingsDraft("",2324,"04:30",70,false,photoPackage=LOCAL_PHOTOS)
         check(!SettingsValidation.valid(d))

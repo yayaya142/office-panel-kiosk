@@ -1,4 +1,4 @@
-# MQTT contract — 1.0.1
+# MQTT contract — 1.0.2
 
 MQTT is the remote control plane. HA owns all schedules, presence, alarm, guests and charger automation. This app does not change HA. Use an existing private Mosquitto broker. No tablet IP is needed. Leave broker host blank for Android NSD discovery of `_home-assistant._tcp`, which remembers a unique HA service name; specify a private hostname/IP manually when needed. TLS requires a manual hostname and a trusted certificate (no bypass). Port defaults to 1883; plaintext includes credentials on the wire. Do not expose broker/diagnostics to the internet. Use dedicated credentials per tablet and a trusted LAN. Credentials are entered in local settings (PIN if enabled), encrypted with AndroidKeyStore; password field is blank on subsequent opens, never revealed in logs/settings.
 
@@ -106,3 +106,6 @@ Enabled MQTT keeps telemetry and discovery live even when kiosk is paused. Exit 
 
 ## Security maintenance (1.0.1)
 Existing MQTT settings are preserved. Prefer TLS with a trusted certificate and matching manual hostname; automatic NSD discovery and plaintext transport do not authenticate the broker. Use a dedicated per-tablet account and topic ACLs; isolate unencrypted MQTT on a trusted network. The optional secure-lock Panel input guard does not affect MQTT commands.
+
+## External Photos over secure keyguard (1.0.2)
+A compatible selected external photo app may be launched while locked after first unlock, with existing bounded attempts and background-launch permission. Actual Photos requires lit display and latest UsageEvents RESUMED for the selected package; PAUSED/STOPPED or a different resumed app invalidates the observation. Without Usage Access, report unknown/usage_access_required; without confirmed foreground while locked, unknown/keyguard_locked. Android and the external app control lock-screen visibility; no secure keyguard dismissal, Panel behavior unchanged. A confirmed requested mode clears recoverable mode errors, including deferred screen/lock errors, without clearing unrelated errors.
